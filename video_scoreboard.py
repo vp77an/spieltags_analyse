@@ -283,6 +283,11 @@ class ScoreProgressionGuide:
             raise ValueError("No rally has been accepted.")
         self._untimed_rally_numbers.append(self._last_accepted_rally_index + 1)
 
+    def mark_rally_untimed(self, rally_number: int) -> None:
+        if not 1 <= rally_number <= self._last_accepted_rally_index + 1:
+            raise ValueError("Rally has not been accepted.")
+        self._untimed_rally_numbers.append(rally_number)
+
     def use_match_team_order_for_rows(self) -> None:
         """Map top and bottom scoreboard rows to the report's team order."""
         self._row_mapping = self._teams
@@ -2457,6 +2462,15 @@ class VideoScoreboardAnalyzer:
                     "placeholder timestamps in %s.", log_path
                 )
             self.timeout_events = tuple(timeout_events)
+        if log.rapid_rally_numbers:
+            if self._progression_guide is not None:
+                for number in sorted(log.rapid_rally_numbers):
+                    self._progression_guide.mark_rally_untimed(number)
+            logger.warning(
+                "Rapid scoreboard updates make rally boundary timestamps uncertain "
+                "for rally number(s) %s; see placeholders in %s.",
+                ", ".join(map(str, sorted(log.rapid_rally_numbers))), log_path
+            )
         return changes
 
 
@@ -2504,11 +2518,38 @@ class _ScoreboardCsvLog:
         self.path = path
         self.teams = teams
         self.rallies: list[dict[str, str]] = []
+        self.observed_timestamps: list[str] = []
+        self.rapid_rally_numbers: set[int] = set()
         self.events: list[TimeoutEvent] = []
         self._write()
 
     def add_rally(self, state: ScoreboardState, timestamp: str) -> None:
         team_a, team_b = state.teams
+        if self.rallies and timestamp != "hh:mm:ss.ms":
+            previous = self.rallies[-1]
+            observed = self.observed_timestamps[-1]
+            if observed != "hh:mm:ss.ms":
+                previous_time = _parse_timestamp(observed)
+                current_time = _parse_timestamp(timestamp)
+                deltas = (
+                    team_a.points - int(previous["team_a_points"]),
+                    team_b.points - int(previous["team_b_points"])
+                )
+                set_deltas = (
+                    team_a.sets - int(previous["team_a_sets"]),
+                    team_b.sets - int(previous["team_b_sets"])
+                )
+                if (
+                    (team_a.name, team_b.name) == (previous["team_a"], previous["team_b"])
+                    and deltas in ((1, 0), (0, 1))
+                    and set_deltas in ((0, 0), deltas)
+                    and 0 < current_time - previous_time <= 5
+                    and not any(previous_time <= event.order_seconds <= current_time
+                                for event in self.events)
+                ):
+                    previous["timestamp"] = "hh:mm:ss.ms"
+                    previous["end_timestamp"] = "hh:mm:ss.ms"
+                    self.rapid_rally_numbers.add(len(self.rallies))
         self.rallies.append({
             "timestamp": timestamp,
             "serving_team": state.serving_team or "",
@@ -2523,6 +2564,7 @@ class _ScoreboardCsvLog:
             "start_timestamp": "hh:mm:ss.ms",
             "end_timestamp": timestamp
         })
+        self.observed_timestamps.append(timestamp)
         self._write()
 
     def add_timeout(self, event: TimeoutEvent) -> None:

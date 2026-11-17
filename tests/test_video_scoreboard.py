@@ -22,7 +22,8 @@ from video_scoreboard import (
     TimeoutEvent,
     TesseractScoreboardRecognizer,
     TeamScore,
-    VideoScoreboardAnalyzer
+    VideoScoreboardAnalyzer,
+    _ScoreboardCsvLog
 )
 from train_video_scoreboard_classifier import train_classifier
 
@@ -192,16 +193,70 @@ def test_analyzer_writes_stable_score_changes_with_video_timestamps(
         "timeout_team", "start_timestamp", "end_timestamp"
     }
     assert [row["timestamp"] for row in rows] == [
-        "00:00:01.000",
+        "hh:mm:ss.ms",
         "00:00:03.500"
     ]
     assert [
         (row["start_timestamp"], row["end_timestamp"])
         for row in rows
     ] == [
-        ("hh:mm:ss.ms", "00:00:01.000"),
-        ("00:00:01.000", "00:00:03.500")
+        ("hh:mm:ss.ms", "hh:mm:ss.ms"),
+        ("hh:mm:ss.ms", "00:00:03.500")
     ]
+
+
+@pytest.mark.parametrize(
+    ("times", "expected"),
+    [
+        ([10, 15], ["hh:mm:ss.ms", "00:00:15.000"]),
+        ([10, 15.1], ["00:00:10.000", "00:00:15.100"]),
+        ([10, 14, 18], ["hh:mm:ss.ms", "hh:mm:ss.ms", "00:00:18.000"]),
+    ],
+)
+def test_rapid_updates_mark_earlier_boundaries_unknown(
+    tmp_path: Path, times: list[float], expected: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    names = ("TSV Ansbach III", "TV Altdorf III")
+    points = [
+        {"serving_team": names[0], "score_after": {names[0]: i, names[1]: 0}}
+        for i in range(1, len(times) + 1)
+    ]
+    guide = ScoreProgressionGuide({"sets": [{"points": points}]})
+    frames = [(time, str(i)) for i, time in enumerate(times, 1)]
+    analyzer = VideoScoreboardAnalyzer(
+        FakeRecognizer({str(i): _state(0, i) for i in range(1, len(times) + 1)}),
+        FakeFrameSource(frames), stable_observations=1, progression_guide=guide
+    )
+    path = tmp_path / "scores.csv"
+    analyzer.analyze("match.mp4", path)
+    with path.open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+    assert [row["timestamp"] for row in rows] == expected
+    assert guide.unverified_rally_numbers == tuple(
+        i for i, value in enumerate(expected, 1) if value == "hh:mm:ss.ms"
+    )
+    if "hh:mm:ss.ms" in expected:
+        assert "Rapid scoreboard updates" in caplog.text
+        assert rows[-1]["start_timestamp"] == "hh:mm:ss.ms"
+
+
+def test_rapid_updates_by_opposite_teams_and_timeout_boundaries(tmp_path: Path) -> None:
+    path = tmp_path / "scores.csv"
+    log = _ScoreboardCsvLog(path, ("TSV Ansbach III", "TV Altdorf III"))
+    log.add_rally(_state(0, 17, 0, 7), "00:55:20.884")
+    log.add_rally(_state(0, 18, 0, 7), "00:56:07.931")
+    log.add_rally(_state(0, 18, 0, 8), "00:56:09.933")
+    log.add_timeout(TimeoutEvent("timeout_start", 0, 3370, 3370))
+    log.add_timeout(TimeoutEvent("timeout_end", 0, 3371, 3371))
+    log.add_rally(_state(0, 19, 0, 8), "00:56:12.000")
+    with path.open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+    rallies = [row for row in rows if row["event_type"] == "rally"]
+    assert [row["timestamp"] for row in rallies] == [
+        "00:55:20.884", "hh:mm:ss.ms", "00:56:09.933", "00:56:12.000"
+    ]
+    assert rallies[2]["start_timestamp"] == "hh:mm:ss.ms"
+    assert rallies[3]["start_timestamp"] == "00:56:11.000"
 
 
 def test_analyzer_flushes_score_changes_while_running(
@@ -354,7 +409,7 @@ def test_partial_log_contains_confirmed_timeouts_and_rally_starts(
         "rally", "timeout", "rally"
     ]
     assert snapshots[2][-1]["start_timestamp"] == "00:00:05.000"
-    assert snapshots[3][-1]["start_timestamp"] == "00:00:07.000"
+    assert snapshots[3][-1]["start_timestamp"] == "hh:mm:ss.ms"
     with path.open(encoding="utf-8", newline="") as file:
         assert list(csv.DictReader(file)) == snapshots[3]
 
@@ -1243,12 +1298,12 @@ def test_cell_recognizer_uses_set_reset_as_final_point(
     ) as file:
         rows = list(csv.DictReader(file))
     assert [row["timestamp"] for row in rows] == [
-        "00:00:01.000", "00:00:03.000",
+        "hh:mm:ss.ms", "00:00:03.000",
         "00:00:05.000", "hh:mm:ss.ms"
     ]
     assert rows[1]["team_a_sets"] == "0"
     assert rows[1]["team_a_points"] == "2"
-    assert guide.unverified_rally_numbers == (4,)
+    assert guide.unverified_rally_numbers == (1, 4)
 
 
 @pytest.mark.parametrize("scenario", ["missing_predecessor", "unreadable_gap", "shown_final"])
@@ -1301,8 +1356,8 @@ def test_cell_set_reset_requires_unambiguous_preceding_state(
     }[scenario]
     assert guide.unverified_rally_numbers == {
         "missing_predecessor": (2, 3, 4),
-        "unreadable_gap": (3, 4),
-        "shown_final": (4,)
+        "unreadable_gap": (1, 3, 4),
+        "shown_final": (1, 2, 4)
     }[scenario]
 
 

@@ -180,6 +180,11 @@ The cell classifier also uses a placeholder if a score can be read but its
 change was not bracketed by readable consecutive samples (for example, when
 analysis starts after the score is already displayed). The final status is
 failure unless every rally has a verified score and timestamp.
+If consecutive point updates in the same set occur within five seconds,
+the earlier rally boundary is replaced with a placeholder: the updates may
+have been delayed or batched. The later visible update remains an approximate
+outer boundary, not a confirmed rally-end time. Chains of rapid updates can
+therefore leave several consecutive rally boundaries unknown.
 The times are sampled estimates (normally within one sampling interval), and
 template classification can still make mistakes; review suspicious results.
 
