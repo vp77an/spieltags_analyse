@@ -187,12 +187,14 @@ unexplained failed serve/track hypothesis is automatically treated as an outcome
 
 ### Milestone 3 - Player and floor context
 
-Status: **not started**
+Status: **in progress**
 
-- [ ] Integrate person/player detection or pose features.
-- [ ] Associate a turn or reversal with nearby person masks and court regions.
-- [ ] Train or configure floor, net and player interaction classifiers.
-- [ ] Count interaction events in chronological timeline order.
+- [x] Integrate a local HOG person-box fallback for frame context.
+- [x] Associate an interaction position with nearby person boxes and court/net regions.
+- [x] Add conservative floor, net and unknown heuristics without calibrated confidence.
+- [x] Feed manual/context player/floor/net candidates into the rally timeline.
+- [ ] Replace heuristics with reviewed floor/net/person models.
+- [ ] Count interaction events in chronological timeline order across a representative match.
 - [ ] Review disagreement cases where a turn is neither player nor floor.
 
 Exit criterion: reliable enough player/floor/net evidence on held-out rallies
@@ -282,3 +284,6 @@ would be useful. Keep some complete matches untouched as holdouts.
   using nominal video FPS and pausing automatically on manual frame/time seek.
 - 2026-11-21: Fixed replay speed by switching playback to native MP4 range
   streaming; frame replay no longer depends on one JPEG fetch per frame.
+- 2026-11-21: Started Milestone 3 with `interaction_context.py`, HOG person-box
+  hints, net-band/floor heuristics and context-aware rally timeline counting.
+  Context is review-required and not yet trained or calibrated.

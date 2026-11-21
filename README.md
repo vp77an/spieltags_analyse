@@ -953,6 +953,19 @@ training samples or fewer than 10 test samples. It does not claim that the
 result is calibrated or good on another gym. Importing Ultralytics is optional;
 install `requirements-video.txt` before training.
 
+To propose player/floor/net context for manually marked interaction frames,
+use the OpenCV HOG person-box fallback:
+
+```bash
+python interaction_context.py \
+  input/match-a/video.mp4 input/match-a/annotations.json \
+  --rally 1-00 --output interaction-context.json
+```
+
+The report attaches review-only context to each interaction. It uses nearby
+person boxes, the annotated net band and a low-floor image heuristic. It does
+not identify players, prove contact or assign a calibrated confidence.
+
 ## Requirements
 
 - Python 3.10 or newer

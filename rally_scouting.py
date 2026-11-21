@@ -257,13 +257,28 @@ def _confirmed_interaction(
     interaction: dict[str, Any],
     detector_min_confidence: float,
 ) -> bool:
-    evidence = interaction["evidence"]
-    confidence = interaction.get("confidence")
+    context = interaction.get("context")
+    if interaction["type"] == "unknown" and isinstance(context, dict):
+        evidence = context.get("evidence", interaction["evidence"])
+        confidence = context.get("confidence", interaction.get("confidence"))
+    else:
+        evidence = interaction["evidence"]
+        confidence = interaction.get("confidence")
     if evidence == "manual":
         return True
     if evidence == "detector":
         return confidence is not None and confidence >= detector_min_confidence
     return confidence is not None and confidence >= detector_min_confidence
+
+
+def _effective_interaction_type(interaction: dict[str, Any]) -> str:
+    kind = interaction["type"]
+    if kind != "unknown":
+        return kind
+    context = interaction.get("context")
+    if isinstance(context, dict) and context.get("type") in INTERACTION_TYPES:
+        return context["type"]
+    return "unknown"
 
 
 def summarize_interaction_timeline(
@@ -276,13 +291,13 @@ def summarize_interaction_timeline(
     confirmed = [interaction for interaction in interactions
                  if _confirmed_interaction(interaction, detector_min_confidence)]
     unknown = [interaction for interaction in interactions
-               if interaction["type"] == "unknown"]
+               if _effective_interaction_type(interaction) == "unknown"]
     player = [interaction for interaction in confirmed
-              if interaction["type"] == "player"]
+              if _effective_interaction_type(interaction) == "player"]
     floor = [interaction for interaction in confirmed
-             if interaction["type"] == "floor"]
+             if _effective_interaction_type(interaction) == "floor"]
     net = [interaction for interaction in confirmed
-           if interaction["type"] == "net"]
+           if _effective_interaction_type(interaction) == "net"]
     return {
         "player_interactions": len(player),
         "floor_interactions": len(floor),
@@ -333,7 +348,7 @@ def classify_rally_timeline(
         }
     player_count = summary["player_interactions"]
     serve_phase_fault = any(
-        interaction["type"] in ("floor", "net")
+        _effective_interaction_type(interaction) in ("floor", "net")
         and interaction["phase"] == "serve"
         and _confirmed_interaction(interaction, detector_min_confidence)
         for interaction in rally["interactions"]

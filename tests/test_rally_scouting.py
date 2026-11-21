@@ -132,6 +132,21 @@ def test_manual_and_detector_interaction_confidence() -> None:
     assert classify_rally_timeline(sample, False)["outcome"] == "neither_ace_nor_service_error"
 
 
+def test_manual_context_can_confirm_an_unknown_interaction_type() -> None:
+    interaction = player(20)
+    interaction["type"] = "unknown"
+    interaction["context"] = {
+        "type": "player",
+        "evidence": "manual",
+        "confidence": None,
+        "reason": "Player visible near the reversal",
+    }
+    sample = rally(interactions=[interaction])
+    summary = summarize_interaction_timeline(sample)
+    assert summary["player_interactions"] == 1
+    assert classify_rally_timeline(sample, False)["outcome"] == "neither_ace_nor_service_error"
+
+
 def test_unknown_and_incomplete_tracking_never_become_outcomes() -> None:
     unknown = player(20)
     unknown["type"] = "unknown"
