@@ -1,0 +1,14 @@
+body { font: 15px system-ui, sans-serif; margin: 1rem; color: #172032; }
+h1 { font-size: 1.4rem; margin-bottom: .3rem; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: .6rem 0; }
+input, select, button { font: inherit; }
+input[type=number] { width: 7em; }
+input[type=text] { width: 7em; }
+#playback-speed { width: 5em; }
+button { padding: .3rem .6rem; }
+#status { min-height: 1.5em; font-weight: 600; }
+#viewport { width: 100%; max-height: 72vh; overflow: auto; background: #222; }
+#image-wrap { position: relative; width: 100%; line-height: 0; }
+#image { width: 100%; height: auto; display: block; }
+#video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; display: none; background: #222; }
+#overlay { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }

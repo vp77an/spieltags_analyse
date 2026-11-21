@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Video court and ball annotation</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <h1>Video court and ball annotation</h1>
+  <p>Mark visible features on the video. Annotations are local and separate from the scoreboard; they do not classify serves.</p>
+  <div class="toolbar">
+    <button id="prev" type="button">Previous frame</button>
+    <button id="next" type="button">Next frame</button>
+    <button id="play" type="button">Play</button>
+    <button id="pause" type="button" disabled>Pause</button>
+    <label>Replay speed <input id="playback-speed" type="number" min="0.1" max="4" step="0.05" value="1">×</label>
+    <label>Frame <input id="frame" type="number" min="0" step="1"></label>
+    <button id="go-frame" type="button">Go to frame</button>
+    <label>Time (seconds) <input id="time" type="number" min="0" step="0.001"></label>
+    <button id="go-time" type="button">Go to time</button>
+    <label>Zoom <select id="zoom"><option value="1">Fit</option><option value="2">200%</option><option value="3">300%</option><option value="4">400%</option></select></label>
+  </div>
+  <div class="toolbar">
+    <label>Mark <select id="mode">
+      <option value="ball">Ball bounding box (two clicks)</option>
+      <option value="interaction_player">Player interaction (click position)</option>
+      <option value="interaction_floor">Floor interaction (click position)</option>
+      <option value="interaction_net">Net interaction (click position)</option>
+      <option value="interaction_unknown">Unknown interaction (click position)</option>
+      <option value="service_near">Near-side serving region (polygon)</option>
+      <option value="service_far">Far-side serving region (polygon)</option>
+      <option value="court_auto">Four court corners (any order)</option>
+      <option value="near_left">Near left court corner</option>
+      <option value="near_right">Near right court corner</option>
+      <option value="far_left">Far left court corner</option>
+      <option value="far_right">Far right court corner</option>
+      <option value="net_top_left">Left net top at antenna</option>
+      <option value="net_top_right">Right net top at antenna</option>
+      <option value="antenna_top_left">Left antenna top</option>
+      <option value="antenna_top_right">Right antenna top</option>
+    </select></label>
+    <label><input id="uncertain" type="checkbox"> Landmark or region uncertain</label>
+    <label>Polygon corners <select id="polygon-order"><option value="auto">Sort automatically</option><option value="drawn">Use clicked order</option></select></label>
+    <button id="finish-polygon" type="button">Finish polygon</button>
+    <button id="cancel-draft" type="button">Cancel current marking</button>
+    <button id="remove-landmark" type="button">Remove selected landmark or region</button>
+  </div>
+  <div class="toolbar">
+    <label>Rally (e.g. 1-01) <input id="rally" type="text"></label>
+    <label>Set <input id="rally-set" type="number" min="1" step="1"></label>
+    <label>Serving team <input id="serving-team" type="text"></label>
+    <label>Split <select id="split"><option value="unassigned">Unassigned</option><option value="development">Development</option><option value="test">Test</option></select></label>
+    <label>Outcome <select id="rally-outcome">
+      <option value="">Unknown/not reviewed</option>
+      <option value="ace">Ace</option>
+      <option value="service_error">Service error</option>
+      <option value="neither_ace_nor_service_error">Neither ace nor service error</option>
+      <option value="uncertain">Uncertain</option>
+    </select></label>
+    <label>Tracking <select id="tracking-status">
+      <option value="unknown">Unknown</option>
+      <option value="partial">Partial</option>
+      <option value="complete">Complete</option>
+    </select></label>
+    <label>Interaction phase <select id="interaction-phase">
+      <option value="serve">Serve</option>
+      <option value="rally" selected>Rally</option>
+      <option value="after_rally">After rally</option>
+      <option value="unknown">Unknown</option>
+    </select></label>
+    <button id="serve-start" type="button">Serve interval start</button>
+    <button id="serve-strike" type="button">Mark serve strike</button>
+    <button id="serve-end" type="button">Serve interval end</button>
+    <button id="serve-clear" type="button">Clear serve</button>
+    <button id="remove-interaction" type="button">Remove interaction at frame</button>
+    <button id="occluded" type="button">Ball occluded</button>
+    <button id="absent" type="button">Ball absent</button>
+    <button id="clear" type="button">Clear frame label</button>
+    <button id="save" type="button">Save annotations</button>
+  </div>
+  <p id="status" role="status">Loading video…</p>
+  <div id="viewport">
+    <div id="image-wrap">
+      <video id="video" muted playsinline preload="metadata"></video>
+      <img id="image" alt="Selected video frame">
+      <svg id="overlay" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true"></svg>
+    </div>
+  </div>
+  <p>Choose a landmark and click its image position. For a ball, click opposite box corners.
+    For a serving region, click three or more corners and press Finish polygon; the preview sorts corners
+    automatically by default. Check its shape before finishing; for concave shapes select clicked order and
+    click around the boundary. Existing rectangular regions remain valid until replaced.
+    For automatic court corners, click all four in any order; the two upper corners are considered far,
+    and the two lower corners near. Ambiguous positions must be marked individually.
+    Serving regions are approximate image areas where the ball may be struck or first seen, not floor boundaries.
+    If the server is off-screen, mark the visible edge if useful or leave the region unmarked; the detector can still
+    propose serves. Near/far refer to the camera, not a team. Use zoom and scroll for small objects.
+    Left/right mean the image's left/right. Save explicitly before leaving.</p>
+  <p>For evaluation, assign entire rallies to one split; do not use neighboring frames from the same rally in both development and test.
+    Mark the approximate serve interval and strike when visible, plus only clear player/floor/net interactions.
+    Interaction and outcome labels are manual review evidence, not automatic decisions.
+    Occluded frames are excluded from detection scores; absent and unknown frames remain explicitly labeled.</p>
+</body>
+</html>

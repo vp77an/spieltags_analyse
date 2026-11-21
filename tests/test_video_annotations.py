@@ -1,0 +1,383 @@
+import json
+import threading
+import urllib.error
+import urllib.request
+from http.server import HTTPServer
+from pathlib import Path
+
+import pytest
+
+cv2 = pytest.importorskip("cv2")
+np = pytest.importorskip("numpy")
+
+from evaluate_ball_baseline import evaluate
+from experiment_ball_candidates import (
+    evaluate as evaluate_motion_candidates,
+    rank_candidates,
+    summarize_candidates
+)
+from experiment_ball_track import automatic_seed, track
+from export_ball_dataset import export_ball_dataset
+from video_annotations import (
+    load_annotations, new_annotations, read_frame, region_distance, save_annotations,
+    validate_rally_annotations, video_identity
+)
+from video_annotator import make_handler
+
+
+@pytest.fixture
+def video(tmp_path: Path) -> Path:
+    path = tmp_path / "test.avi"
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10, (80, 60))
+    assert writer.isOpened()
+    for frame_index in range(3):
+        frame = np.zeros((60, 80, 3), dtype=np.uint8)
+        if frame_index == 0:
+            cv2.circle(frame, (40, 30), 4, (0, 255, 255), -1)
+        writer.write(frame)
+    writer.release()
+    return path
+
+
+def test_annotation_roundtrip_and_video_identity(video: Path, tmp_path: Path) -> None:
+    identity = video_identity(video)
+    data = new_annotations(identity)
+    data["landmarks"]["near_left"] = {
+        "point": [0.1, 0.9], "frame": 0, "uncertain": False
+    }
+    data["frames"]["0"] = {
+        "visibility": "visible", "box": [0.4, 0.4, 0.6, 0.6],
+        "rally": "1-01", "split": "test"
+    }
+    target = tmp_path / "annotations.json"
+    save_annotations(target, data, identity)
+    assert load_annotations(target, identity) == data
+    assert read_frame(video, 0, identity["frame_count"]).shape[:2] == (60, 80)
+    with pytest.raises(ValueError, match="does not match"):
+        load_annotations(target, {**identity, "sample_sha256": "different"})
+    with pytest.raises(ValueError, match="outside"):
+        read_frame(video, 3, 3)
+
+
+def test_rally_annotations_roundtrip_and_validation(video: Path, tmp_path: Path) -> None:
+    identity = video_identity(video)
+    data = new_annotations(identity)
+    data["rally_annotations"]["1-01"] = {
+        "set_number": 1,
+        "serving_team": "Team A",
+        "split": "development",
+        "outcome": "ace",
+        "tracking_status": "complete",
+        "serve": {
+            "status": "confirmed",
+            "strike_frame": 1,
+            "interval": [0, 2],
+            "position": [0.2, 0.7],
+            "confidence": None,
+        },
+        "interactions": [
+            {
+                "frame": 2,
+                "time_seconds": 0.2,
+                "type": "player",
+                "phase": "rally",
+                "position": [0.5, 0.5],
+                "evidence": "manual",
+                "confidence": None,
+                "note": "Reception",
+            },
+        ],
+    }
+    target = tmp_path / "annotations.json"
+    save_annotations(target, data, identity)
+    assert load_annotations(target, identity) == data
+    validate_rally_annotations(data["rally_annotations"], identity)
+
+    invalid = json.loads(json.dumps(data))
+    invalid["rally_annotations"]["1-01"]["outcome"] = "attack_winner"
+    with pytest.raises(ValueError, match="Invalid rally outcome"):
+        validate_rally_annotations(invalid["rally_annotations"], identity)
+
+    invalid = json.loads(json.dumps(data))
+    invalid["rally_annotations"]["1-01"]["serve"]["interval"] = [2, 0]
+    with pytest.raises(ValueError, match="Invalid rally serve interval"):
+        validate_rally_annotations(invalid["rally_annotations"], identity)
+
+
+def test_rally_ball_dataset_exports_yolo_visible_and_negative_samples(
+    video: Path, tmp_path: Path
+) -> None:
+    identity = video_identity(video)
+    data = new_annotations(identity)
+    data["frames"] = {
+        "0": {"visibility": "visible", "box": [0.4, 0.4, 0.6, 0.6],
+              "rally": "1-01", "split": "development"},
+        "1": {"visibility": "absent", "box": None,
+              "rally": "1-02", "split": "test"},
+        "2": {"visibility": "occluded", "box": None,
+              "rally": "1-03", "split": "test"},
+    }
+    annotations = tmp_path / "match.json"
+    save_annotations(annotations, data, identity)
+    output = tmp_path / "ball-dataset"
+    result = export_ball_dataset([("match-a", video, annotations)], output)
+    assert result["counts"] == {"train": 1, "test": 1}
+    assert (output / "labels" / "train" / "match-a-000000000.txt").read_text() == (
+        "0 0.500000000 0.500000000 0.200000000 0.200000000\n"
+    )
+    assert (output / "labels" / "test" / "match-a-000000001.txt").read_text() == ""
+    assert not (output / "labels" / "test" / "match-a-000000002.txt").exists()
+    assert "0: ball" in (output / "dataset.yaml").read_text()
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert len(manifest["samples"]) == 2
+    with pytest.raises(ValueError, match="already exists"):
+        export_ball_dataset([("match-a", video, annotations)], output)
+
+
+def test_invalid_annotations_do_not_replace_saved_data(video: Path, tmp_path: Path) -> None:
+    identity = video_identity(video)
+    data = new_annotations(identity)
+    target = tmp_path / "annotations.json"
+    save_annotations(target, data, identity)
+    saved = target.read_bytes()
+    data["frames"]["0"] = {"visibility": "visible", "box": [0, 0, 0, 1],
+                            "rally": "1-01", "split": "test"}
+    with pytest.raises(ValueError, match="Invalid ball box"):
+        save_annotations(target, data, identity)
+    assert target.read_bytes() == saved
+
+
+def test_service_regions_roundtrip_validate_and_accept_older_documents(video: Path, tmp_path: Path) -> None:
+    identity = video_identity(video)
+    data = new_annotations(identity)
+    data["service_regions"] = {
+        "near": {"box": [0.0, 0.3, 0.2, 0.9], "frame": 1, "uncertain": True},
+        "far": {"box": [0.4, 0.1, 0.8, 0.3], "frame": 0, "uncertain": False},
+    }
+    target = tmp_path / "annotations.json"
+    save_annotations(target, data, identity)
+    assert load_annotations(target, identity)["service_regions"] == data["service_regions"]
+    saved = target.read_bytes()
+    data["service_regions"]["near"]["box"] = [0.2, 0.3, 0.2, 0.9]
+    with pytest.raises(ValueError, match="Invalid service region"):
+        save_annotations(target, data, identity)
+    assert target.read_bytes() == saved
+    data.pop("service_regions")
+    save_annotations(target, data, identity)
+    assert "service_regions" not in load_annotations(target, identity)
+
+
+def test_polygon_regions_validate_and_preserve_legacy_boxes(video: Path, tmp_path: Path) -> None:
+    identity = video_identity(video)
+    data = new_annotations(identity)
+    polygon = [[0.1, 0.1], [0.8, 0.1], [0.8, 0.8], [0.45, 0.45], [0.1, 0.8]]
+    data["service_regions"] = {
+        "near": {"polygon": polygon, "frame": 1, "uncertain": False},
+        "far": {"box": [0.1, 0.1, 0.2, 0.2], "frame": 0, "uncertain": True},
+    }
+    target = tmp_path / "annotations.json"
+    save_annotations(target, data, identity)
+    assert load_annotations(target, identity)["service_regions"] == data["service_regions"]
+    assert region_distance((0.2, 0.2), polygon) == 0
+    assert region_distance((0.45, 0.7), polygon) > 0
+    saved = target.read_bytes()
+    for invalid in ([[0.1, 0.1], [0.8, 0.8], [0.1, 0.8], [0.8, 0.1]],
+                    [[0.1, 0.1], [0.2, 0.2], [0.3, 0.3]],
+                    [[0.1, 0.1], [0.8, 0.1], [0.8, 0.1]]):
+        data["service_regions"]["near"]["polygon"] = invalid
+        with pytest.raises(ValueError, match="Invalid service region"):
+            save_annotations(target, data, identity)
+        assert target.read_bytes() == saved
+
+
+def test_color_baseline_counts_matches_false_candidates_and_occlusion(
+    video: Path
+) -> None:
+    data = new_annotations(video_identity(video))
+    data["frames"] = {
+        "0": {"visibility": "visible", "box": [0.4, 0.4, 0.6, 0.6],
+              "rally": "1-01", "split": "test"},
+        "1": {"visibility": "absent", "box": None, "rally": "1-02", "split": "test"},
+        "2": {"visibility": "occluded", "box": None, "rally": "1-03", "split": "test"}
+    }
+    result = evaluate(video, data, "test", "yellow")
+    assert result["visible_frame_recall"] == 1
+    assert result["candidate_precision"] == 1
+    assert result["occluded_frames_excluded"] == 1
+    assert result["absent_frames"] == 1
+    data["frames"]["2"]["split"] = "development"
+    data["frames"]["2"]["rally"] = "1-01"
+    with pytest.raises(ValueError, match="multiple splits"):
+        evaluate(video, data, "test", "yellow")
+
+
+def test_color_baseline_counts_false_candidates_and_misses(
+    video: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = new_annotations(video_identity(video))
+    data["frames"] = {
+        "0": {"visibility": "visible", "box": [0.4, 0.4, 0.6, 0.6],
+              "rally": "1-01", "split": "test"},
+        "1": {"visibility": "visible", "box": [0.4, 0.4, 0.6, 0.6],
+              "rally": "1-02", "split": "test"},
+        "2": {"visibility": "absent", "box": None, "rally": "1-03", "split": "test"}
+    }
+    candidates = iter([[(0.5, 0.5), (0.1, 0.1)], [(0.1, 0.1)], [(0.1, 0.1)]])
+    monkeypatch.setattr("evaluate_ball_baseline.color_candidates", lambda frame, color: next(candidates))
+    result = evaluate(video, data, "test", "yellow")
+    assert result["true_positive_frames"] == 1
+    assert result["false_negative_frames"] == 1
+    assert result["false_candidates"] == 3
+    assert result["candidate_precision"] == 0.25
+    assert result["visible_frame_recall"] == 0.5
+
+
+def test_seeded_track_matches_moving_patch_and_stops_at_missing_ball(tmp_path: Path) -> None:
+    path = tmp_path / "moving.avi"
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10, (80, 60))
+    assert writer.isOpened()
+    rng = np.random.default_rng(42)
+    patch = rng.integers(30, 250, size=(12, 12, 3), dtype=np.uint8)
+    for x in (20, 24, None):
+        frame = np.zeros((60, 80, 3), dtype=np.uint8)
+        if x is not None:
+            frame[20:32, x:x + 12] = patch
+        writer.write(frame)
+    writer.release()
+    data = new_annotations(video_identity(path))
+    data["frames"] = {
+        "0": {"visibility": "visible", "box": [20/80, 20/60, 32/80, 32/60],
+              "rally": "1-01", "split": "development"},
+        "1": {"visibility": "visible", "box": [24/80, 20/60, 36/80, 32/60],
+              "rally": "1-01", "split": "development"}
+    }
+    result, images = track(path, data, 0, 2, 10, 0.5, True)
+    assert len(images) == 2
+    assert result["stop_reason"] == "low_similarity_at_frame_2"
+    assert result["frames"][1]["reference_center_inside"] is True
+    assert result["frames"][1]["reference_center_error_pixels"] <= 2
+    with pytest.raises(ValueError, match="visible-ball"):
+        track(path, data, 2, 1, 10, 0.5)
+
+
+def test_motion_candidates_distinguish_moving_and_static_yellow() -> None:
+    previous = np.zeros((80, 120, 3), dtype=np.uint8)
+    current = previous.copy()
+    cv2.circle(previous, (20, 30), 4, (0, 255, 255), -1)
+    cv2.circle(current, (20, 30), 4, (0, 255, 255), -1)
+    cv2.circle(current, (80, 40), 4, (0, 255, 255), -1)
+    candidates = rank_candidates(current, previous)
+    assert len(candidates) == 1
+    assert candidates[0]["center"] == pytest.approx([80 / 120, 40 / 80])
+    visible = {"visibility": "visible", "box": [0.6, 0.4, 0.7, 0.6]}
+    assert summarize_candidates(visible, candidates)["first_match_rank"] == 1
+    assert summarize_candidates({"visibility": "absent", "box": None}, candidates)["false_candidates"] == 1
+    with pytest.raises(ValueError, match="matching"):
+        rank_candidates(current, previous[:40])
+
+
+def test_automatic_seed_does_not_change_manual_annotations(
+    video: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = new_annotations(video_identity(video))
+    data["frames"]["1"] = {"visibility": "absent", "box": None,
+                            "rally": "1-01", "split": "development"}
+    with pytest.raises(ValueError, match="three frames"):
+        automatic_seed(video, data, 1, 1, 12)
+    data["video"]["frame_count"] = 4
+    monkeypatch.setattr("experiment_ball_track.read_frame", lambda *args: np.zeros((60, 80, 3), dtype=np.uint8))
+    monkeypatch.setattr(
+        "experiment_ball_candidates.rank_candidates",
+        lambda current, previous: [{"center": [0.5, 0.5], "changed_pixels": 40}]
+    )
+    seeded, candidate = automatic_seed(video, data, 3, 1, 12)
+    assert seeded["frames"]["3"]["box"] == [34/80, 24/60, 46/80, 36/60]
+    assert "3" not in data["frames"]
+    assert candidate["changed_pixels"] == 40
+    with pytest.raises(ValueError, match="Only 1 candidates"):
+        automatic_seed(video, data, 3, 2, 12)
+
+
+def test_motion_evaluation_excludes_missing_context_and_occlusion(
+    video: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = new_annotations(video_identity(video))
+    data["frames"] = {
+        "0": {"visibility": "visible", "box": [0.4, 0.4, 0.6, 0.6],
+              "rally": "1-01", "split": "test"},
+        "1": {"visibility": "occluded", "box": None, "rally": "1-01", "split": "test"},
+        "2": {"visibility": "absent", "box": None, "rally": "1-02", "split": "test"}
+    }
+    monkeypatch.setattr(
+        "experiment_ball_candidates.rank_candidates",
+        lambda current, previous: [{"center": [0.5, 0.5], "changed_pixels": 30}]
+    )
+    result = evaluate_motion_candidates(video, data, "test", 1)
+    assert result["no_previous_frame_excluded"] == 1
+    assert result["occluded_excluded"] == 1
+    assert result["absent_frames"] == 1
+    assert result["false_candidates"] == 1
+    assert result["visible_frame_recall"] is None
+
+
+def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp_path: Path) -> None:
+    destination = tmp_path / "annotations.json"
+    handler, token, identity = make_handler(video, destination, 0)
+    server = HTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        base = f"{origin}/{token}/"
+        with urllib.request.urlopen(base + "state") as response:
+            assert json.load(response)["data"]["video"] == identity
+        with urllib.request.urlopen(base + "app.js") as response:
+            script = response.read().decode("utf-8")
+        assert "interaction_" in script
+        assert "rally_annotations" in script
+        assert "startPlayback" in script
+        assert "pausePlayback" in script
+        with urllib.request.urlopen(base + "index.html") as response:
+            page = response.read().decode("utf-8")
+        assert "interaction_player" in page
+        assert 'id="serve-strike"' in page
+        assert 'id="play"' in page
+        assert 'id="pause"' in page
+        assert 'id="playback-speed"' in page
+        range_request = urllib.request.Request(
+            base + "video",
+            headers={"Range": "bytes=0-9"},
+        )
+        with urllib.request.urlopen(range_request) as response:
+            assert response.status == 206
+            assert len(response.read()) == 10
+            assert response.headers["Content-Range"].startswith("bytes 0-9/")
+        head_request = urllib.request.Request(base + "video", method="HEAD")
+        with urllib.request.urlopen(head_request) as response:
+            assert response.status == 200
+            assert int(response.headers["Content-Length"]) > 0
+        def save(origin_header: str, revision: int):
+            body = json.dumps({"revision": revision, "data": new_annotations(identity)}).encode()
+            request = urllib.request.Request(
+                base + "save", data=body, method="POST",
+                headers={"Content-Type": "application/json", "Origin": origin_header}
+            )
+            return urllib.request.urlopen(request)
+        with pytest.raises(urllib.error.HTTPError) as forbidden:
+            save("https://example.com", 0)
+        assert forbidden.value.code == 403
+        with save(origin, 0) as response:
+            assert response.status == 200
+            assert json.load(response)["revision"] == 1
+        with pytest.raises(urllib.error.HTTPError) as stale:
+            save(origin, 0)
+        assert stale.value.code == 409
+        destination.write_text("external edit", encoding="utf-8")
+        with pytest.raises(urllib.error.HTTPError) as conflict:
+            save(origin, 1)
+        assert conflict.value.code == 409
+        assert destination.read_text(encoding="utf-8") == "external edit"
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()

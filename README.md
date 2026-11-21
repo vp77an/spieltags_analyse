@@ -315,6 +315,644 @@ scores must occur in the expected match sequence and use the reconstruction's
 team names and ordering. The PDF report is still generated without video when
 this section is omitted.
 
+## Experimental court and ball annotation
+
+The local annotation tool is an initial step toward video scouting. It does
+not track the ball or classify serves. It keeps manual annotations separate
+from the scoreboard CSV, so running it will not overwrite a manually adjusted
+rally timestamp. Install the optional video dependencies listed above and use:
+
+```bash
+python video_annotator.py \
+  'input/D3_Ansbach_Altdorf/TSV Ansbach3_ TV Altdorf3_17.10.2026.mp4' \
+  --annotations input/D3_Ansbach_Altdorf/video_annotations.json \
+  --time 399
+```
+
+The command opens a local browser page; it prints the address if the browser
+does not open. Keep the command running while working and stop it with Ctrl+C
+when finished. The server listens only on `127.0.0.1`; do not share its
+unguessable URL. Use `--no-browser` to open the printed URL yourself.
+
+Seek by frame or approximate time, step one frame at a time, or use **Play**
+and **Pause** with a replay-speed field from 0.1× to 4×. Manual seek and frame
+stepping pause playback. Playback uses native MP4 range streaming rather than
+fetching a JPEG for every frame, so replay speed should track the selected
+multiplier instead of server frame/JPEG decoding. Use zoom plus scroll to mark tiny balls. For court corners, choose **Four court corners**
+and click the four positions in any order: the upper two become far and the
+lower two near, with left/right determined from image coordinates. Check the
+labels; if perspective makes that assignment ambiguous, mark the individual
+corners instead. For the ball, click opposite corners of a box. Choose the
+near- and far-side serving regions separately: include where the ball is
+likely to be struck or first visible, not just the server's feet. Click at
+least three corners and press **Finish polygon**. Corners are sorted around
+their center by default; inspect the preview. For a concave region use
+**Use clicked order** and click around its boundary. Existing rectangular
+regions remain valid and need not be redrawn. These are
+approximate image regions, not legal service-zone boundaries. If the server
+is off-screen, mark a useful visible edge as uncertain or leave that region
+unmarked; the ranking never requires the ball to be inside it. Left and right refer to the image,
+not the teams. Mark uncertain or occluded features as such. Set a rally label
+(for example `1-01`) and split for each labeled frame; choose **Save
+annotations** explicitly. Existing annotations can be reopened with the same
+command. The tool refuses a different video, an externally modified
+annotation file or a stale save from another tab rather than silently
+overwriting it. The saved identity
+includes dimensions, frame count, frame rate, file size and a SHA-256 hash of
+the first and last MiB, not a full-file hash.
+
+The eight optional landmarks are stored as normalized image coordinates with
+their source frame and an uncertainty flag. They do not yet calculate a
+homography or map teams to court sides. A floor homography would not locate
+an airborne ball in court coordinates. Frame indices are the primary time
+reference; displayed seconds use nominal frame rate and may be inaccurate for
+variable-frame-rate videos. On such videos, verify the frame visually.
+Annotations describe one ball per frame; `occluded` means its position is
+unknown and `absent` means it is not visible in the frame. Unlabeled frames
+are not negative examples. Mark all related frames from the same rally with
+the same rally label and split; the tool does not infer a rally from the CSV.
+The rally and split fields carry forward to unlabeled frames for convenience;
+change them when moving to another rally.
+
+After annotating representative development and held-out test rallies, run a
+deliberately simple color-candidate baseline:
+
+```bash
+python evaluate_ball_baseline.py \
+  'input/D3_Ansbach_Altdorf/TSV Ansbach3_ TV Altdorf3_17.10.2026.mp4' \
+  input/D3_Ansbach_Altdorf/video_annotations.json \
+  --split test --color yellow
+```
+
+Use `--split development` while experimenting and `--color green` for a
+green-ball comparison. The fixed HSV thresholds are a crude baseline, not a
+trained detector; colors, lighting, blur, small objects and distractors can
+make it fail. Each connected color component of 3–900 pixels is a candidate.
+A candidate matches if its centroid lies within the labeled box. The JSON
+report gives visible-frame recall, candidate precision, false candidates,
+per-frame counts and excluded occlusions; absent frames count toward false
+candidates. A null metric has no applicable denominator. Test and development
+labels must have rally identifiers, and the same rally cannot appear in both
+splits. A single video or a few annotated frames cannot establish reliability
+across matches or ball types.
+
+### Automatic candidate experiment
+
+This second experimental baseline proposes ball locations without a manually
+marked position in the target frame. It ranks yellow components by changes
+within a small patch compared with three frames earlier:
+
+```bash
+python experiment_ball_candidates.py \
+  'input/D3_Ansbach_Altdorf/TSV Ansbach3_ TV Altdorf3_17.10.2026.mp4' \
+  input/D3_Ansbach_Altdorf/video_annotations.json --split development
+```
+
+The JSON output lists candidate positions (normalized coordinates), motion
+scores and the rank of the first candidate inside each visible-ball box.
+Totals include the number of frames with a candidate in the box, top-one and
+top-five hits, and false candidates. Occluded frames and frames without an
+earlier comparison frame are excluded. Candidates are generated independently
+of the labels; the annotations are used for evaluation only. Multiple color
+components inside a ball box count as at most one hit, with remaining
+components counted as false candidates. A candidate inside a box is not
+proof that the component is part of the ball.
+
+The thresholds and three-frame comparison were explored on the provided
+development frames; these results are not independent test accuracy.
+Unrelated moving yellow objects can rank first, while stationary, blurred,
+occluded or non-yellow balls may be missed. The score is not confidence.
+The rally field must identify actual rallies before using `--split test`, and
+entire separate rallies must be held out for meaningful evaluation.
+
+### Short seeded ball-tracking experiment
+
+The following optional experiment starts from an existing **visible-ball**
+annotation, then looks for a similar image patch in the next frames. It does
+not modify annotations and is not an automatic ball detector:
+
+```bash
+python experiment_ball_track.py \
+  'input/D3_Ansbach_Altdorf/TSV Ansbach3_ TV Altdorf3_17.10.2026.mp4' \
+  input/D3_Ansbach_Altdorf/video_annotations.json \
+  --start-frame 26585 --steps 14 --preview ball_track_preview.gif
+```
+
+The command prints frame-by-frame boxes in pixels, match similarities, the
+reason tracking stopped and, when available, comparisons with other labeled
+frames. The optional preview GIF is created only if the destination does not
+already exist. The default 35-pixel search radius and 0.5 minimum similarity
+are experimental; change them with `--search-radius` and `--min-similarity`.
+The GIF includes a magnified view of each candidate; previews are limited to
+300 steps to control memory usage.
+The method can follow a wrong object even at high similarity, especially
+during occlusion or contact. Similarity is **not** a probability or a
+reliability guarantee. Review every proposed box, and do not treat these
+predictions as ground truth. This experiment is specific to the seed and
+short clip; it does not establish accuracy on unseen rallies or other matches.
+
+To try an automatic starting point instead, add `--auto-seed-rank 1` to the
+command. This selects the highest-ranked motion candidate at the starting
+frame and uses a 24×24 pixel box; `--auto-seed-size` changes the box size and
+other candidate ranks may be selected explicitly. It does not use or change
+the starting frame's annotation. If the proposed candidate is wrong, the
+entire track may be wrong. Inspect the preview and do not assume rank 1 is
+the ball. The automatic proposal currently only supports yellow candidates.
+
+### Competing ball-track hypotheses
+
+The next experiment starts several tracks from moving-yellow candidates and
+branches between nearby candidates as the video advances:
+
+```bash
+python experiment_ball_hypotheses.py \
+  'input/D3_Ansbach_Altdorf/TSV Ansbach3_ TV Altdorf3_17.10.2026.mp4' \
+  input/D3_Ansbach_Altdorf/video_annotations.json \
+  --start-frame 26585 --steps 60 --preview ball_hypotheses.gif
+```
+
+The GIF shows up to three surviving hypotheses in green, cyan and magenta.
+They can be minor variations of the same path, not necessarily independent
+alternatives. A point is drawn only when observed; no location is invented
+for missed frames. The JSON reports each path's observed frames, gaps,
+displacement, initial candidate rank and a **ranking score**. Detection does
+not use the annotations; where labels exist, comparisons are added afterward.
+If all tracks are lost, their last observations remain in the output with
+the stop reason and missing-at-end count. Preview files are never overwritten
+and are limited to 120 steps.
+
+Every result and trajectory has `review_required` and a null confidence:
+the ranking score is an uncalibrated heuristic, not the probability that a
+track or a rally outcome is correct. The algorithm can follow a player or
+other moving yellow object, merge competing paths, miss stationary or
+non-yellow balls, and lose the ball at contacts. A successful track does not
+establish that a serve, ace or error was correctly classified. Rally- and
+serve-level confidence needs independent labeled examples and calibration.
+
+### Experimental scan of a rally's serve
+
+This first exploratory scan uses a row of the scoreboard CSV as a **search
+window**, then searches short independent segments for moving ball-like
+candidates. It does not yet reliably detect the serve contact, reception or
+outcome; those fields remain `unknown` and require review.
+
+For example, to examine the first rally around the far-side serve:
+
+```bash
+python experiment_serve_scan.py \
+  'input/D3_Ansbach_Altdorf/TSV Ansbach3_ TV Altdorf3_17.10.2026.mp4' \
+  analysis/score_progression.csv --rally 1 --start 403.8 --end 405.8 \
+  --preview serve_scan.gif --preview-segment 2 > serve_scan.json
+```
+
+The second segment starts around 06:44.3, where the far-side server is
+making the serve. This is a manually selected video interval, not an
+automatically detected serve. The overlay can track the wrong object and
+the candidate tracker may stop before the segment ends.
+In particular, in this preview the highlighted candidate is on or near a
+receiving player rather than the ball; it is an example of a tracking failure,
+not a successful serve track.
+
+`--rally` counts rally rows from 1, ignoring timeout rows. Omit `--start` and
+`--end` to scan the entire approximate CSV window, which can take minutes;
+timestamps must be verified and the specified subwindow must lie inside it.
+The CSV start and end are scoreboard-based estimates, not actual serve and
+rally-end times; scoreboard delays, gaps or missing events can make a window
+wrong. Times use nominal FPS. Inspect the video if uncertain.
+
+Optionally add `--service-zone LEFT TOP RIGHT BOTTOM`, using normalized
+image coordinates from 0 to 1, to list motion tracks starting in a
+user-supplied serving-area rectangle. Use the correct zone for the serving
+team and court side; the program does not infer that mapping. A motion
+proposal's first observed time and position are **not necessarily the
+service contact**. A direction change is only a possible contact, and
+competing tracks may instead follow players or unrelated objects.
+
+The JSON retains up to three tracks per half-second segment, their points,
+abrupt changes, stop reason, processed end frame and `review_required` status.
+If tracking ends early, the remainder of that segment is not analyzed. The
+next segment begins a new search. `trajectory_links` proposes continuations
+between nearby observations, and across gaps of up to 1.5 seconds when both
+ends are near the top of the image. These links provisionally assume a
+continuous ball flight, but might connect unrelated objects. A link records
+the unobserved frame interval, not invented positions. Missing or misleading
+candidates, cropped/letterboxed footage and objects near the edge can prevent
+or mislead reacquisition. A near-edge disappearance is a *possible*
+image-edge gap only, not a confirmed exit. No missing track is treated as an
+ace or an error. Preview files must be new; choose their segment using the 1-based
+`--preview-segment`. Output confidence is null until validated and
+calibrated against separately labeled serves.
+
+To visually review a particular proposed link, append for example
+`--link-preview linked_flight.gif --link-index 2`. The index is 1-based in
+`trajectory_links`; the preview draws markers only for observations in the
+two chosen fragments and labels the interval between them as unobserved.
+It is a hypothesis, not proof the two fragments are the same ball.
+Adjacent fragments can link when their centers differ by up to 40 pixels per
+elapsed video frame. This uncalibrated image-space tolerance allows faster
+motion at a segment boundary, but can also link unrelated objects.
+
+`reception_candidates` contains visible abrupt direction changes along
+possible post-gap continuations, including changes spanning adjacent segment
+boundaries. It follows at most four post-gap fragments and requires a proposed
+top-edge gap; it does not search for receptions on an entirely visible serve.
+Each candidate identifies its source link and post-gap tracks. Turns in the
+same frame and 12-pixel coordinate bins are grouped. Multiple nearly identical
+paths may support the same candidate; they are not independent evidence.
+`supporting_paths` records one retained path per source/target link for the
+group; the primary path is the one previewed.
+It is not necessarily a reception: it could be another
+contact, tracking error or unrelated motion. Turns are not inferred through
+missing frames. The `reception` result remains unknown and its confidence
+unset until an actual contact is verified.
+
+For the first-rally example, use `--segment-seconds 0.25` with
+`--reception-preview reception_candidate.gif --reception-index 1`. The GIF
+shows the selected source and post-gap path, sampled every second frame with
+the candidate frame included; frames without observations have no marker.
+Candidate indices are 1-based and the file must not already exist.
+
+### Experimental set-wide serve review
+
+To scan the approximate scoreboard windows for a set and create a local,
+seekable review report:
+
+```bash
+python experiment_serve_batch.py \
+  'input/D3_Ansbach_Altdorf/TSV Ansbach3_ TV Altdorf3_17.10.2026.mp4' \
+  analysis/score_progression.csv --set 1 --output serve-review-set-1 \
+  --segment-seconds 0.25 --workers 4
+```
+
+The output directory must not already exist. Open its `index.html` in a browser,
+then choose the original video using the file selector. The file stays local;
+the buttons seek to two seconds before the approximate window start or a
+candidate time. Each completed scan has a `rally-NNN.json` file with the full
+trajectories and `summary.json` contains the per-rally review data. Rally
+numbers in the filenames and JSON count all rally rows in the CSV; the report
+also shows the rally number within the selected set. If a set counter increments
+on the same row as the winning point, that rally remains in the previous set;
+otherwise set selection uses the row's set counters.
+If the integrated browser cannot open a local file, serve only the output
+directory on the local machine and open `http://127.0.0.1:18768/`:
+
+```bash
+python -m http.server 18768 --bind 127.0.0.1 --directory serve-review-set-1
+```
+
+Stop that server with Ctrl+C when finished.
+
+With `--annotations path/to/video_annotations.json`, the scan also reports
+`net_region_changes`: direction-change proposals whose image positions fall
+in a broad band around the two annotated net-top endpoints. The annotations
+must match the video and include both endpoints. Their uncertainty flags are
+retained. A 2D overlap does **not** locate the ball in 3D or prove a net
+contact: a player, unrelated object or ball elsewhere in depth can appear in
+the same image region. Both within-fragment turns and linked post-gap turns
+are included, and remain unverified. In the first-set review, rally 26's
+reviewed net service error has a proposal around 22:12.324, but other rallies
+also produce net-region proposals, including an ace.
+
+The report also lists expandable `visible_motion_paths`: long movements
+linking at least three adjacent fragments, even when no off-screen gap is
+detected. Each path greedily chooses the next fragment using its recent
+direction, up to six fragments, and must span at least 10% of image width.
+The times mark the first observed motion, not necessarily serve contact.
+These coarse heuristics can join unrelated objects, miss real flights, or
+follow later rally play; their confidence is unset. Their JSON track
+references retain the observations and do not fill missing frames.
+
+To recompute links, visible paths and optional net-region cues from a previous batch without
+reprocessing its video frames, use a **new** output directory:
+
+```bash
+python experiment_serve_relink.py serve-review-set-1 \
+  'input/D3_Ansbach_Altdorf/TSV Ansbach3_ TV Altdorf3_17.10.2026.mp4' \
+  analysis/score_progression.csv --annotations \
+  'input/D3_Ansbach_Altdorf/video_annotations.json' \
+  --reviews set-1-serve-reviews.json \
+  --output serve-review-set-1-relinked
+```
+
+Video identity, CSV hash, rally windows and segment length are checked. The
+saved tracks and incomplete-coverage information are not changed. Omitting
+`--annotations` drops any prior net-region cues, which would otherwise be stale.
+Omit `--reviews` if no exported review is available. When supplied, its video,
+CSV and set are checked and its human decisions and notes are prefilled; they
+are not treated as automatic classifications.
+The relinked full-window first-rally scan proposes a turn at 06:45.520,
+one frame before the manually inspected 06:45.536 reception candidate. The
+location, timing and off-screen link remain approximate and require review.
+
+The scan searches the complete available scoreboard window, not a known
+serve time. A candidate may therefore be a later rally contact, a player or
+other unrelated motion. It only proposes turns after a possible top-edge gap,
+not all receptions. To avoid near-duplicate buttons, the report lists up to ten
+candidate times at least half a second apart, in chronological order rather
+than by likelihood; individual JSON files retain all candidates. Early-stopped segments leave parts of the window
+unanalysed. Missing or invalid window boundaries are reported as not scanned,
+not filled in or interpreted as a serve outcome. When consecutive rallies
+have unknown shared boundaries but known outer boundaries, their combined
+window is scanned once and shown separately. It lists multiple ranked
+serve-motion hypotheses across the window, without assigning them to rallies
+or assuming their number equals the number of serves. The seek times are first
+observations, not verified contacts, and scores are not probabilities.
+Rallies in the shared window receive no automatic outcome scores. Shared
+results are retained when relinking or evaluating a scan. Scoreboard windows can also be inaccurate even
+when timestamps are present. Processing a full set can take a long time.
+For example, an earlier full-window pass on the first rally missed the known
+06:45.536 reception candidate even though the hand-selected 403.8–405.8
+second scan found it. The revised boundary tolerance recovers a nearby
+proposal, but segment alignment and early tracking loss still affect
+recall; a blank or unrelated proposal is not evidence that no contact occurred.
+
+For later evaluation, optionally select an outcome and enter a note for each
+reviewed rally, then use **Export reviews**. The browser downloads a JSON file
+you can share; selections are not saved automatically and are lost on reload.
+The export is review data, separate from the automatic scan and scoreboard CSV.
+It records the analyzed video identity and CSV hash. The browser checks the
+selected video's size but does not independently verify its hash.
+Use **Import previously exported reviews** to resume a review in the original
+or a relinked report. The file's video identity, CSV hash, set and rally numbers
+must match; imported rows replace the corresponding current selections, while
+other rows are left unchanged. Export again to save subsequent edits.
+
+Automatic outcomes remain `unknown` with null confidence: these experimental
+tracks alone cannot establish that play continued, that a serve was an ace,
+or that it was a service error. If a person has actually reviewed a rally and
+confirmed that play continued after the reception, add for example
+`--confirmed-continuing-rally 1` (repeatable, using global CSV rally numbers).
+The report records that separate human conclusion as neither an ace nor a
+service error; it is not an automatic classification. Do not use this flag
+for an unverified direction-change candidate.
+
+### Experimental outcome evaluation using reviews
+
+The following experiment uses the existing batch results and exported human
+reviews; it does not rescan the video or change the scoreboard CSV:
+
+```bash
+python experiment_serve_outcomes.py \
+  serve-review-set-1/summary.json set-1-serve-reviews.json \
+  analysis/score_progression.csv --output serve-outcome-evaluation \
+  --holdout-from 29 --exclude 22
+```
+
+The output directory must be new. The review export, scan, and CSV must match
+in video identity, set and CSV hash. The holdout begins at the specified
+global rally number: only earlier reviewed rallies tune the threshold;
+later reviewed rallies evaluate it. Unreviewed and explicitly excluded rallies
+are not evaluated. For this match, rally 22 is excluded because its note
+describes a repeated serve and the outcome label is ambiguous. `evaluation.json`
+records the model, splits, predictions, confusion matrices and baselines;
+`index.html` displays a per-rally review table.
+
+The prototype counts post-gap direction-change proposals at least half a
+second apart across the approximate scoreboard window. It learns a threshold
+on the development reviews, optimizing macro recall over the outcomes
+present there, then combines the count with the point winner inferred from
+successive scoreboard scores. Low counts suggest ace or service error
+according to the point winner; larger counts suggest neither. Missing scans,
+invalid score transitions or unknown serving teams yield `unknown`.
+The original scan remains unchanged. Every prediction requires review and has
+null confidence: the proposals are not verified ball bounces, and the window
+can include motion before or after a rally. A point may also result from
+another fault or a replay.
+
+On the initial 40 reviewed rallies, excluding the repeated serve, development
+rallies 1–28 gave 24/27 correct with a threshold of two grouped proposals.
+The later reviewed holdout gave 6/12 correct, versus 8/12 for a baseline
+using only the point winner and 9/12 for always predicting neither. It caught
+all three held-out aces but falsely predicted six other rallies as aces or
+service errors; there were no held-out service errors. These small, same-match
+numbers are exploratory, not calibrated confidence or evidence of
+generalization to another match. In particular, do not use these hypotheses
+as established serve statistics. Better serve/contact annotations and a
+separate match for evaluation are needed.
+
+### Experimental motion sequences and outcome scores
+
+The sequence evaluator uses an existing batch and matching reviews without
+rescanning the video:
+
+```bash
+python experiment_serve_sequences.py \
+  serve-review-set-1 set-1-serve-reviews.json analysis/score_progression.csv \
+  'input/D3_Ansbach_Altdorf/TSV Ansbach3_ TV Altdorf3_17.10.2026.mp4' \
+  --output serve-sequence-evaluation --exclude 22
+```
+
+The output directory must be new. Video identity, CSV hash, rally windows and
+segment length are checked. If the CSV was changed since exporting reviews,
+they must first be reconciled with the updated scan; do not simply replace
+their hashes. The report includes all candidate sequences, their track
+references and possible top-edge gaps. A candidate may be a serve followed
+by a contact, but there is currently no serving-side or player-location
+detector to establish that. A direction change is checked over two observed
+frames on each side when available; missing frames remain unknown, and a
+multi-frame reversal can still follow the wrong object.
+
+The experimental scores for ace, service error and neither sum to one, but
+are **not calibrated probabilities**. They come from smoothed class
+frequencies, the scoreboard point winner and a coarse cue from the latest
+1.5-second cluster of motion sequences. That cluster can be unrelated motion
+or a later rally event, not the serve. A missing sequence is not treated as
+proof that the ball was untouched. Scores and track proposals are for review
+only; the report continues to show automatic outcomes as unknown.
+
+For each reviewed rally, the model is fitted without that rally's label.
+`evaluation.json` includes the scores, training class counts, candidate
+provenance, confusion matrices, log loss and Brier score against a score-only
+baseline. The excluded replay is not used in training or evaluation. This
+set also influenced the experimental design, so the leave-one-rally-out
+numbers are exploratory rather than an independent test. In the first-set
+development run, sequence scores had the correct top category on 32/49
+rallies versus 35/49 for score-only; the sequence model ranked ace highest
+for 3/15 reviewed aces and service error highest for 0/1 reviewed service
+errors. The latter rally has no service-error training example in its
+leave-one-out fit. No reliable calibration or generalization can be claimed
+from this set; more reviewed service errors and another match are needed.
+
+To try serving-region and flight ranking instead of the latest-motion
+heuristic, first mark and save near/far regions in the annotation tool, then
+run the same evaluator with:
+
+```bash
+python experiment_serve_sequences.py \
+  serve-review-set-1 set-1-serve-reviews.json analysis/score_progression.csv \
+  'input/D3_Ansbach_Altdorf/TSV Ansbach3_ TV Altdorf3_17.10.2026.mp4' \
+  --output serve-ranked-review --exclude 22 --rank-serves \
+  --annotations input/D3_Ansbach_Altdorf/video_annotations.json \
+  --near-team 'TV Altdorf III'
+```
+
+`--near-team` is the team on the camera-near side **at the start of this
+set**, exactly as named in the CSV; do not assume it remains the same in
+another set. If the sides switch during this set, add `--switch-before N`
+with the **global** number of the first rally after the switch. No switch is
+inferred automatically. Omit `--near-team` when unknown: either annotated
+region can then contribute, without assigning a serving side. Regions and
+the whole `--annotations` option are optional; `--rank-serves` also works
+with motion alone.
+
+The ranking considers image-space speed, distance and straightness over
+consecutively observed frames before a proposed turn, plus a soft bonus for
+proximity to the relevant serving region. Uncertain regions receive less
+weight. If a region is within 1% of an image edge, a first observation
+outside it is not penalized: the server or initial ball flight may be
+off-screen. When both regions and the serving side are known and the initial
+observations start inside the serving region, a small image-direction hint
+points toward the opposite region. Because a ball is airborne and perspective
+distorts its path, this is only an approximate image cue. The ranking does not
+infer a path across an off-screen gap, require a region
+match or prove which side the airborne ball occupies. The ranking number is
+not a probability. Short moving fragments ending near an image edge are also
+retained even without reacquisition; their exit and continuation are unknown.
+The highest-ranked hypothesis supplies the experimental
+outcome cue; the report retains alternatives, and the same-set evaluation
+remains exploratory. Serves, reception, outcomes and scores still require
+review, especially when the server or ball is outside the frame.
+The scorer uses the CSV serving team and the explicitly supplied camera-near
+team to choose the relevant region. When the side mapping is unknown it does
+not assume a serving side. The report also shows possible downward-then-upward
+motion near the serving area before a candidate as a **possible pre-serve
+bounce**. It may be another object or later play; currently it does not
+change candidate rankings or outcome scores, and the absence of a detection
+does not rule out bouncing.
+
+On the first-set development run with separately created, uncertain provisional
+regions and the earlier ranking, this produced 39/49 correct top outcome scores versus 35/49
+for score-only. It ranked ace highest for 8/15 reviewed aces and service error
+highest for 0/1 reviewed service errors. The known first-rally serve/reception
+candidate was ranked fourth, not first. These data influenced development and
+the regions are not user-verified, so the numbers are not an independent test.
+
+With the user's regions and the earlier edge-aware ranking, the same-set evaluation
+gave 37/49 correct top scores versus 35/49 for score-only; the mean Brier
+scores were 0.351 and 0.349 respectively (lower is better). Ace was highest
+for 12/15 aces and service error for 0/1 errors. The reviewed first-rally
+flight ranked first, but the near-side flight candidates for rallies 9 and 10
+ranked fourth and fifth. These examples are developmental rather than an
+independent test; the scores remain uncalibrated.
+
+The report also flags an ace score of at least 40% for review and reports
+true flags, false flags and missed aces on the reviewed evaluation set. This
+threshold does not change automatic outcomes and is not a calibrated probability.
+The experimental outcome model also uses a possible side-edge continuation
+with no compatible re-entry in two seconds, and a horizontal reversal near
+the net followed by a mostly downward flight. It only measures consecutively
+observed points and requires at least 95% scan coverage for the two-second
+check. Neither cue proves ball identity, a net contact, the ball's absence
+from the image, or that the rally ended; an undetected net pattern is not
+treated as evidence against a fault.
+
+To score a different set, first run the ranked evaluator above on reviewed
+training data. Scan the target set with `experiment_serve_batch.py`, export an
+empty review file from its report, then run:
+
+```bash
+python experiment_serve_sequences.py \
+  serve-review-set-2 set-2-serve-reviews.json analysis/score_progression.csv \
+  'input/D3_Ansbach_Altdorf/TSV Ansbach3_ TV Altdorf3_17.10.2026.mp4' \
+  --output serve-ranked-set-2 --rank-serves \
+  --annotations input/D3_Ansbach_Altdorf/video_annotations.json \
+  --near-team 'TSV Ansbach III - a.K.' \
+  --training-evaluation serve-ranked-review/evaluation.json
+```
+
+The training evaluation must have the same video, CSV, annotations and feature
+version and must be from a different set. Its excluded and unreviewed rallies
+are not used. Target reviews do not enter training; after reviewing and
+exporting them, rerun with the same training evaluation into another new
+directory to calculate target-set metrics. A different set in the same match
+is not an independent-match test. Very short or very long scoreboard windows
+are flagged for manual verification because they can span missing boundaries,
+breaks, or unrelated play.
+
+To compare reviewed outcomes from multiple compatible sequence evaluations,
+create a local scatter report:
+
+```bash
+python experiment_serve_report.py \
+  serve-ranked-review/evaluation.json serve-ranked-set-2/evaluation.json \
+  --output serve-match-review/index.html \
+  --flag '75=Scoreboard window may contain multiple rallies'
+```
+
+Each circle represents a human-labeled rally; its axes are the reviewed and
+highest-scoring model outcomes, and its radius reflects that primary score.
+Scores are uncalibrated, not validated probabilities. Excluded examples appear
+with dashed outlines but do not enter accuracy; red outlines mark flagged
+windows. The report separates same-set development results from the later-set
+evaluation, and lists unlabeled and unscored rallies rather than counting them
+as correct or incorrect. Open the report and its linked set reports from a
+local server rooted at their common parent directory.
+
+### Cross-match rally scouting data
+
+The living roadmap is in [`plan_phase_2.md`](./plan_phase_2.md). The first
+cross-match milestone is a versioned rally record, not a trained outcome model.
+It stores match identity, court context, serve interval, ball observations,
+interaction timeline, human outcome and test split. It deliberately separates
+manual evidence, detector evidence and inferred evidence.
+
+Create a match document in Python with `new_scouting_match()`, append validated
+rally records, and merge complete match records only after validation:
+
+```bash
+python rally_scouting.py validate match-a.json match-b.json
+python rally_scouting.py merge match-a.json match-b.json \
+  --output rally-scouting-dataset.json
+```
+
+The merge output has one combined rally list with `match_id` attached and can
+be exported into future detectors or training splits. It does not mark
+unobserved interactions as absent. The timeline classifier requires complete
+ball tracking and a confirmed serve, and its outcome remains `unknown` for
+missing or ambiguous evidence. It also does not calibrate confidence; every
+score or confidence left by future models must be validated on held-out
+matches.
+
+The video annotator now also stores rally-level serve and interaction labels:
+
+- `serve interval start/end` and `Mark serve strike` record approximate
+  serve timing and position;
+- `player`, `floor`, `net` and `unknown` modes mark interaction points on the
+  selected frame;
+- outcome and tracking-status controls record conservative manual evidence;
+- `Rally` and `Split` labels remain separate from the scoreboard CSV.
+
+The labels remain backward compatible with older annotation JSON files. Export
+manual ball boxes as a YOLO-style dataset without installing a detector:
+
+```bash
+python export_ball_dataset.py \
+  --match 'match-a|input/match-a/video.mp4|input/match-a/annotations.json' \
+  --match 'match-b|input/match-b/video.mp4|input/match-b/annotations.json' \
+  --output ball-training-dataset
+```
+
+Visible boxes become class `0: ball`, absent frames become negative labels,
+and occluded frames are excluded. Development and test frame splits become
+`train` and `test`; the export rejects a rally assigned to both splits. The
+manifest records video, frame, rally and normalized box provenance. It also
+writes a `dataset.yaml` for optional external training. The export does not
+train or validate a model and must not be evaluated without complete held-out
+matches.
+
+Optionally fine-tune a detector after the dataset contains disjoint, complete
+matches for training and testing:
+
+```bash
+python train_ball_detector.py ball-training-dataset/dataset.yaml \
+  --output ball-detector-run --epochs 100 --imgsz 960
+```
+
+The trainer refuses overlapping train/test match identities, fewer than 20
+training samples or fewer than 10 test samples. It does not claim that the
+result is calibrated or good on another gym. Importing Ultralytics is optional;
+install `requirements-video.txt` before training.
+
 ## Requirements
 
 - Python 3.10 or newer
