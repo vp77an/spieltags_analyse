@@ -965,6 +965,8 @@ python interaction_context.py \
 The report attaches review-only context to each interaction. It uses nearby
 person boxes, the annotated net band and a low-floor image heuristic. It does
 not identify players, prove contact or assign a calibrated confidence.
+If this OpenCV build has no HOG person detector, person-box analysis remains
+empty rather than crashing; the report can still show net/floor/unknown cues.
 
 ## Requirements
 

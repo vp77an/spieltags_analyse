@@ -89,6 +89,10 @@ def detect_person_boxes(
 ) -> list[list[float]]:
     import cv2
 
+    hog_type = getattr(cv2, "HOGDescriptor", None)
+    svm_people = getattr(cv2, "HOGDescriptor_getDefaultPeopleDetector", None)
+    if hog_type is None or svm_people is None:
+        return []
     height, width = frame.shape[:2]
     if width > max_width:
         scale = max_width / width
@@ -100,8 +104,8 @@ def detect_person_boxes(
     else:
         scale = 1.0
         detected_frame = frame
-    hog = cv2.HOGDescriptor()
-    hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
+    hog = hog_type()
+    hog.setSVMDetector(svm_people())
     found, weights = hog.detectMultiScale(
         detected_frame,
         winStride=(8, 8),

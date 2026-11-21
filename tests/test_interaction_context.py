@@ -1,7 +1,10 @@
 import pytest
+import cv2
+import numpy as np
 
 from interaction_context import (
     classify_interaction_context,
+    detect_person_boxes,
     net_distance,
     normalized_point,
     point_in_expanded_box,
@@ -66,3 +69,9 @@ def test_missing_interaction_position_is_unknown() -> None:
     )
     assert result["type"] == "unknown"
     assert result["reason"] == "No interaction position is available."
+
+
+def test_person_box_detection_does_not_crash_on_missing_hog() -> None:
+    frame = np.zeros((108, 192, 3), dtype=np.uint8)
+    boxes = detect_person_boxes(frame)
+    assert isinstance(boxes, list)

@@ -287,3 +287,5 @@ would be useful. Keep some complete matches untouched as holdouts.
 - 2026-11-21: Started Milestone 3 with `interaction_context.py`, HOG person-box
   hints, net-band/floor heuristics and context-aware rally timeline counting.
   Context is review-required and not yet trained or calibrated.
+- 2026-11-21: Real-frame MS3 verification added a missing-HOG fallback:
+  unsupported OpenCV builds return no person boxes instead of crashing.
