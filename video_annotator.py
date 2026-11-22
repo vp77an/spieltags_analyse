@@ -1,6 +1,7 @@
 """Local browser interface for court and ball annotations."""
 
 import argparse
+import csv
 import json
 import secrets
 import sys
@@ -8,6 +9,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+from typing import Any
 
 from video_annotations import load_annotations, read_frame, save_annotations, video_identity
 
@@ -20,10 +22,54 @@ def file_contents(path: Path) -> bytes | None:
     return path.read_bytes() if path.exists() else None
 
 
-def make_handler(video: Path, destination: Path, start_frame: int):
+def score_progression_state(path: Path | None) -> dict[str, Any]:
+    if path is None or not path.is_file():
+        return {"rally_serving_teams": {}, "rally_count": 0}
+    required = {
+        "event_type", "serving_team", "team_a_sets", "team_b_sets",
+        "team_a_points", "team_b_points"
+    }
+    mapping: dict[str, str] = {}
+    set_rally_counts: dict[int, int] = {}
+    previous_sets = (0, 0)
+    previous_points = (0, 0)
+    with path.open(newline="", encoding="utf-8-sig") as source:
+        reader = csv.DictReader(source)
+        if not reader.fieldnames or not required.issubset(reader.fieldnames):
+            raise ValueError("Score progression CSV is missing required columns.")
+        for row in reader:
+            if row["event_type"] == "timeout":
+                continue
+            if row["event_type"] != "rally":
+                raise ValueError(f"Unknown CSV event type: {row['event_type']!r}")
+            try:
+                set_counts = (int(row["team_a_sets"]), int(row["team_b_sets"]))
+                points = (int(row["team_a_points"]), int(row["team_b_points"]))
+            except ValueError as error:
+                raise ValueError("Score progression CSV has invalid set or point counts.") from error
+            set_delta = (set_counts[0] - previous_sets[0], set_counts[1] - previous_sets[1])
+            point_delta = (points[0] - previous_points[0], points[1] - previous_points[1])
+            set_number = set_counts[0] + set_counts[1] + 1
+            if set_delta in ((1, 0), (0, 1)) and point_delta == set_delta:
+                set_number -= 1
+            set_number = max(1, set_number)
+            set_rally = set_rally_counts.get(set_number, 0)
+            set_rally_counts[set_number] = set_rally + 1
+            label = f"{set_number}-{set_rally:02d}"
+            team = row["serving_team"].strip()
+            if team:
+                mapping[label] = team
+            previous_sets = set_counts
+            previous_points = points
+    return {"rally_serving_teams": mapping, "rally_count": len(mapping)}
+
+
+def make_handler(video: Path, destination: Path, start_frame: int,
+                 score_progression: Path | None = None):
     import cv2
 
     identity = video_identity(video)
+    score_state = score_progression_state(score_progression)
     if video.resolve() == destination.resolve():
         raise ValueError("The annotation file cannot overwrite the video.")
     data = load_annotations(destination, identity)
@@ -116,7 +162,12 @@ def make_handler(video: Path, destination: Path, start_frame: int):
                     }[filename]
                     self._send(200, (ROOT / filename).read_bytes(), content_type)
                 elif resource == "state":
-                    payload = {"data": data, "start_frame": start_frame, "revision": revision}
+                    payload = {
+                        "data": data,
+                        "start_frame": start_frame,
+                        "revision": revision,
+                        "score_progression": score_state,
+                    }
                     self._send(200, json.dumps(payload).encode(), "application/json")
                 elif resource == "video":
                     self._send_video()
@@ -187,13 +238,28 @@ def main() -> int:
     parser.add_argument("--time", type=float, default=0, help="Initial video time in seconds")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument(
+        "--score-progression",
+        type=Path,
+        help="Optional scoreboard CSV used to fill the serving team by set/rally label",
+    )
     args = parser.parse_args()
     try:
         identity = video_identity(args.video)
         if not 0 <= args.time < identity["frame_count"] / identity["fps"]:
             raise ValueError("Initial time is outside the video.")
         frame = min(round(args.time * identity["fps"]), identity["frame_count"] - 1)
-        handler, token, _ = make_handler(args.video, args.annotations, frame)
+        score_progression = args.score_progression
+        if score_progression is None:
+            default = Path(__file__).with_name("analysis") / "score_progression.csv"
+            if default.is_file():
+                score_progression = default
+        handler, token, _ = make_handler(
+            args.video,
+            args.annotations,
+            frame,
+            score_progression,
+        )
         with HTTPServer(("127.0.0.1", args.port), handler) as server:
             url = f"http://127.0.0.1:{server.server_port}/{token}/"
             print(f"Open {url}\nAnnotations: {args.annotations}\nStop with Ctrl+C.", flush=True)

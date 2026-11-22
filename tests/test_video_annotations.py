@@ -22,7 +22,7 @@ from video_annotations import (
     load_annotations, new_annotations, read_frame, region_distance, save_annotations,
     validate_rally_annotations, video_identity
 )
-from video_annotator import make_handler
+from video_annotator import make_handler, score_progression_state
 
 
 @pytest.fixture
@@ -59,6 +59,33 @@ def test_annotation_roundtrip_and_video_identity(video: Path, tmp_path: Path) ->
         read_frame(video, 3, 3)
 
 
+def test_score_progression_serving_team_mapping(tmp_path: Path) -> None:
+    csv_path = tmp_path / "score.csv"
+    fields = [
+        "event_type", "serving_team", "team_a", "team_a_sets", "team_a_points",
+        "team_b", "team_b_sets", "team_b_points", "timestamp"
+    ]
+    rows = [
+        dict(zip(fields, ["rally", "Team A", "Team A", "0", "1", "Team B", "0", "0", "00:00:01.000"], strict=True)),
+        dict(zip(fields, ["rally", "Team A", "Team A", "0", "2", "Team B", "0", "0", "00:00:03.000"], strict=True)),
+        dict(zip(fields, ["rally", "Team B", "Team A", "1", "0", "Team B", "0", "1", "00:00:10.000"], strict=True)),
+        dict(zip(fields, ["rally", "Team B", "Team A", "1", "1", "Team B", "0", "1", "00:00:12.000"], strict=True)),
+    ]
+    import csv
+    with csv_path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+    state = score_progression_state(csv_path)
+    assert state["rally_count"] == 4
+    assert state["rally_serving_teams"] == {
+        "1-00": "Team A",
+        "1-01": "Team A",
+        "2-00": "Team B",
+        "2-01": "Team B",
+    }
+
+
 def test_rally_annotations_roundtrip_and_validation(video: Path, tmp_path: Path) -> None:
     identity = video_identity(video)
     data = new_annotations(identity)
@@ -71,7 +98,7 @@ def test_rally_annotations_roundtrip_and_validation(video: Path, tmp_path: Path)
         "serve": {
             "status": "confirmed",
             "strike_frame": 1,
-            "interval": [0, 2],
+            "interval_start_frame": 0,
             "position": [0.2, 0.7],
             "confidence": None,
         },
@@ -337,6 +364,10 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "rally_annotations" in script
         assert "startPlayback" in script
         assert "pausePlayback" in script
+        assert "markServeStart" in script
+        assert "saveInteraction" in script
+        assert "interactionPending" in script
+        assert "ArrowUp" in script
         with urllib.request.urlopen(base + "index.html") as response:
             page = response.read().decode("utf-8")
         assert "interaction_player" in page
@@ -344,6 +375,12 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert 'id="play"' in page
         assert 'id="pause"' in page
         assert 'id="playback-speed"' in page
+        assert 'id="rally-number"' in page
+        assert 'id="serving-team"' not in page
+        assert "interaction_wall" in page
+        assert "interaction_ceiling" in page
+        assert "<code>S</code> then <code>a/m/n</code>" in page
+        assert 'id="serve-end"' not in page
         range_request = urllib.request.Request(
             base + "video",
             headers={"Range": "bytes=0-9"},

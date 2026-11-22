@@ -10,7 +10,7 @@ from typing import Any
 from video_annotations import load_annotations, read_frame, video_identity
 
 
-INTERACTION_TYPES = ("player", "floor", "net", "unknown")
+INTERACTION_TYPES = ("player", "floor", "net", "wall", "ceiling", "unknown")
 
 
 def normalized_point(value: Any) -> tuple[float, float] | None:

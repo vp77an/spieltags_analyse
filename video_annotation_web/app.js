@@ -3,6 +3,8 @@
 const $ = id => document.getElementById(id);
 let data, index = 0, pending = null, draft = [], dirty = false, revision = 0, serverRevision = 0, request = 0;
 let playing = false, playbackTimer = null, playbackAnimationFrame = null, nativeActive = false;
+let scoreProgression = null, keyChord = null, interactionPending = false;
+let pendingInteractionPosition = null, wasPlayingBeforeInteraction = false;
 let imageUrl = null;
 const svgNS = "http://www.w3.org/2000/svg";
 
@@ -17,12 +19,14 @@ function ensureRallyAnnotation(label = $("rally").value.trim()) {
   if (!data.rally_annotations) data.rally_annotations = {};
   if (!data.rally_annotations[label]) {
     data.rally_annotations[label] = {
-      set_number: null,
-      serving_team: "",
+      set_number: Number.isInteger(Number($("rally-set").value)) ? Number($("rally-set").value) : null,
+      serving_team: scoreProgression && scoreProgression.rally_serving_teams
+        ? scoreProgression.rally_serving_teams[label] || ""
+        : "",
       split: $("split").value,
       outcome: "",
       tracking_status: "unknown",
-      serve: {status: "unknown", interval: null, strike_frame: null, position: null, confidence: null},
+      serve: {status: "unknown", interval_start_frame: null, strike_frame: null, position: null, confidence: null},
       interactions: []
     };
   }
@@ -31,11 +35,41 @@ function ensureRallyAnnotation(label = $("rally").value.trim()) {
 function syncRallyControls() {
   const label = $("rally").value.trim();
   const rally = label && data.rally_annotations ? data.rally_annotations[label] : null;
-  $("rally-set").value = rally && rally.set_number != null ? rally.set_number : "";
-  $("serving-team").value = rally ? rally.serving_team || "" : "";
+  const match = /^(\d+)-(\d+)$/.exec(label);
+  if (match) {
+    $("rally-set").value = Number(match[1]);
+    $("rally-number").value = Number(match[2]);
+  } else if (rally && rally.set_number != null) {
+    $("rally-set").value = rally.set_number;
+  }
   $("rally-outcome").value = rally ? rally.outcome || "" : "";
   $("tracking-status").value = rally ? rally.tracking_status || "unknown" : "unknown";
   if (rally) $("split").value = rally.split || "unassigned";
+}
+function rallyLabelFromControls() {
+  const setNumber = Number($("rally-set").value);
+  const rallyNumber = Number($("rally-number").value);
+  if (!Number.isInteger(setNumber) || setNumber < 1 ||
+      !Number.isInteger(rallyNumber) || rallyNumber < 0) return "";
+  return `${setNumber}-${String(rallyNumber).padStart(2, "0")}`;
+}
+function updateRallyLabelFromControls(updateFrame = false) {
+  const label = rallyLabelFromControls();
+  $("rally").value = label;
+  if (updateFrame) {
+    const frameLabel = data.frames[String(index)];
+    if (frameLabel) {
+      frameLabel.rally = label;
+      changed("Frame rally label updated");
+    }
+  }
+  const rally = ensureRallyAnnotation(label);
+  if (rally) {
+    rally.set_number = Number($("rally-set").value);
+  }
+  syncRallyControls();
+  draw();
+  return label;
 }
 function replaySpeed() {
   const value = Number($("playback-speed").value);
@@ -72,6 +106,9 @@ function updateFrameFromVideo() {
     if (label) {
       $("rally").value = label.rally;
       $("split").value = label.split;
+      ensureRallyAnnotation(label.rally);
+    } else {
+      updateRallyLabelFromControls(false);
     }
     syncRallyControls();
     draw();
@@ -190,7 +227,8 @@ function draw() {
       const [x, y] = interaction.position;
       const kind = interaction.type;
       const color = kind === "player" ? "#36b5ff" : kind === "floor" ? "#7bd38b"
-        : kind === "net" ? "#ff9f43" : "#d0d0d0";
+        : kind === "net" ? "#ff9f43" : kind === "wall" ? "#c879ff"
+        : kind === "ceiling" ? "#ff69b4" : "#d0d0d0";
       overlay.append(element("circle", {cx: x, cy: y, r: 0.008, fill: color,
         fillOpacity: "0.35", stroke: color, "stroke-width": "2",
         "vector-effect": "non-scaling-stroke"}));
@@ -200,6 +238,13 @@ function draw() {
     }
   }
   if (pending) overlay.append(element("circle", {cx: pending[0], cy: pending[1], r: 0.004, fill: "yellow"}));
+  if (pendingInteractionPosition) {
+    overlay.append(element("circle", {
+      cx: pendingInteractionPosition[0], cy: pendingInteractionPosition[1],
+      r: 0.009, fill: "yellow", fillOpacity: "0.35", stroke: "yellow",
+      "stroke-width": "2", "vector-effect": "non-scaling-stroke"
+    }));
+  }
   if (draft.length) {
     const points = $("mode").value.startsWith("service_") ? orderedCorners(draft) : draft;
     if (points.length > 1) overlay.append(element("polyline", {
@@ -236,6 +281,9 @@ async function showFrame(next) {
     if (label) {
       $("rally").value = label.rally;
       $("split").value = label.split;
+      ensureRallyAnnotation(label.rally);
+    } else {
+      updateRallyLabelFromControls(false);
     }
     syncRallyControls();
     draw();
@@ -256,6 +304,12 @@ $("overlay").addEventListener("click", event => {
   const bounds = $("overlay").getBoundingClientRect();
   const x = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
   const y = Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height));
+  if (interactionPending) {
+    pendingInteractionPosition = [x, y];
+    draw();
+    message("Interaction position marked. Press p/n/f/w/c/u to save.");
+    return;
+  }
   const mode = $("mode").value;
   if (mode.startsWith("service_") || mode === "court_auto") {
     if (draft.length >= (mode === "court_auto" ? 4 : 32)) { message("Maximum corners reached."); return; }
@@ -284,6 +338,7 @@ $("overlay").addEventListener("click", event => {
     rally.interactions = rally.interactions.filter(item =>
       !(item.frame === index && item.type === kind && item.phase === $("interaction-phase").value));
     rally.interactions.push({
+      index: rally.interactions.length + 1,
       frame: index,
       time_seconds: index / data.video.fps,
       type: kind,
@@ -346,25 +401,11 @@ $("clear").addEventListener("click", () => {
   delete data.frames[String(index)];
   pending = null; draw(); changed("Frame label cleared");
 });
-$("rally").addEventListener("change", () => {
-  const label = data.frames[String(index)];
-  if (label) { label.rally = $("rally").value.trim(); changed("Frame metadata updated"); }
-  if ($("rally").value.trim()) ensureRallyAnnotation();
-  syncRallyControls();
-  draw();
-});
 $("rally-set").addEventListener("change", () => {
-  const rally = ensureRallyAnnotation();
-  if (!rally) { message("Enter a rally label first."); return; }
-  const value = Number($("rally-set").value);
-  rally.set_number = Number.isInteger(value) && value >= 1 ? value : null;
-  changed("Rally set updated");
+  updateRallyLabelFromControls(true);
 });
-$("serving-team").addEventListener("change", () => {
-  const rally = ensureRallyAnnotation();
-  if (!rally) { message("Enter a rally label first."); return; }
-  rally.serving_team = $("serving-team").value.trim();
-  changed("Serving team updated");
+$("rally-number").addEventListener("change", () => {
+  updateRallyLabelFromControls(true);
 });
 $("rally-outcome").addEventListener("change", () => {
   const rally = ensureRallyAnnotation();
@@ -387,23 +428,33 @@ $("split").addEventListener("change", () => {
     changed("Rally split updated");
   }
 });
-$("serve-start").addEventListener("click", () => {
+$("serve-start").addEventListener("click", markServeStart);
+$("serve-strike").addEventListener("click", markServeStrike);
+$("serve-clear").addEventListener("click", () => {
   const rally = ensureRallyAnnotation();
   if (!rally) { message("Enter a rally label first."); return; }
-  const end = rally.serve.interval ? rally.serve.interval[1] : index;
-  rally.serve.interval = [Math.min(index, end), Math.max(index, end)];
+  rally.serve = {status: "unknown", interval_start_frame: null, strike_frame: null, position: null, confidence: null};
+  changed("Serve record cleared");
+});
+$("remove-interaction").addEventListener("click", () => {
+  const rally = ensureRallyAnnotation();
+  if (!rally) { message("Enter a rally label first."); return; }
+  const before = (rally.interactions || []).length;
+  rally.interactions = (rally.interactions || []).filter(item => item.frame !== index);
+  if (rally.interactions.length === before) { message("No interaction is marked at this frame."); return; }
+  draw();
+  changed(`Removed interaction(s) at frame ${index}`);
+});
+
+function markServeStart() {
+  const rally = ensureRallyAnnotation();
+  if (!rally) { message("Enter a rally label first."); return; }
+  rally.serve.interval_start_frame = index;
+  if (rally.serve.interval) delete rally.serve.interval;
   if (rally.serve.status === "unknown") rally.serve.status = "unverified";
   changed(`Serve interval start marked at frame ${index}`);
-});
-$("serve-end").addEventListener("click", () => {
-  const rally = ensureRallyAnnotation();
-  if (!rally) { message("Enter a rally label first."); return; }
-  const start = rally.serve.interval ? rally.serve.interval[0] : index;
-  rally.serve.interval = [Math.min(start, index), Math.max(start, index)];
-  if (rally.serve.status === "unknown") rally.serve.status = "unverified";
-  changed(`Serve interval end marked at frame ${index}`);
-});
-$("serve-strike").addEventListener("click", () => {
+}
+function markServeStrike() {
   const rally = ensureRallyAnnotation();
   if (!rally) { message("Enter a rally label first."); return; }
   const label = data.frames[String(index)];
@@ -415,21 +466,155 @@ $("serve-strike").addEventListener("click", () => {
   rally.serve.strike_frame = index;
   rally.serve.position = position;
   changed(`Serve strike marked at frame ${index}`);
-});
-$("serve-clear").addEventListener("click", () => {
+}
+function markServeOutcome(outcome) {
   const rally = ensureRallyAnnotation();
   if (!rally) { message("Enter a rally label first."); return; }
-  rally.serve = {status: "unknown", interval: null, strike_frame: null, position: null, confidence: null};
-  changed("Serve record cleared");
-});
-$("remove-interaction").addEventListener("click", () => {
+  rally.outcome = outcome;
+  $("rally-outcome").value = outcome;
+  const label = outcome === "ace" ? "ace"
+    : outcome === "service_error" ? "service mistake"
+    : "neither ace nor service mistake";
+  changed(`Current serve marked ${label}`);
+}
+function setReplaySpeed(speed) {
+  const bounded = Math.max(0.1, Math.min(4, speed));
+  $("playback-speed").value = bounded.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+  if ($("video")) $("video").playbackRate = bounded;
+  message(`Replay speed ${bounded}×`);
+}
+function saveInteraction(kind) {
+  if (!pendingInteractionPosition) {
+    message("Mark the interaction position with a click first.");
+    return;
+  }
   const rally = ensureRallyAnnotation();
-  if (!rally) { message("Enter a rally label first."); return; }
-  const before = (rally.interactions || []).length;
-  rally.interactions = (rally.interactions || []).filter(item => item.frame !== index);
-  if (rally.interactions.length === before) { message("No interaction is marked at this frame."); return; }
+  if (!rally) {
+    keyChord = null;
+    interactionPending = false;
+    pendingInteractionPosition = null;
+    message("Enter a rally label first.");
+    return;
+  }
+  rally.interactions = rally.interactions || [];
+  const nextIndex = rally.interactions.reduce(
+    (maximum, item) => Math.max(maximum, Number.isInteger(item.index) ? item.index : 0),
+    0
+  ) + 1;
+  rally.interactions.push({
+    index: nextIndex,
+    frame: index,
+    time_seconds: index / data.video.fps,
+    type: kind,
+    phase: $("interaction-phase").value,
+    position: pendingInteractionPosition,
+    evidence: "manual",
+    confidence: null,
+    note: ""
+  });
+  pendingInteractionPosition = null;
+  interactionPending = false;
+  keyChord = null;
   draw();
-  changed(`Removed interaction(s) at frame ${index}`);
+  changed(`Marked ${kind} interaction ${nextIndex} at frame ${index}`);
+  if (wasPlayingBeforeInteraction) startPlayback();
+  wasPlayingBeforeInteraction = false;
+}
+window.addEventListener("keydown", event => {
+  const editable = event.target && (
+    (typeof event.target.matches === "function" &&
+      event.target.matches("input, textarea, select")) ||
+    event.target.isContentEditable === true
+  );
+  if (editable && keyChord === null) return;
+  const key = event.key;
+  if (key === "Escape" && (keyChord || interactionPending)) {
+    keyChord = null;
+    interactionPending = false;
+    pendingInteractionPosition = null;
+    if (wasPlayingBeforeInteraction) startPlayback();
+    wasPlayingBeforeInteraction = false;
+    message("Interaction or chord cancelled.");
+    event.preventDefault();
+    return;
+  }
+  if (keyChord === "I") {
+    const kinds = {p: "player", n: "net", f: "floor", w: "wall", c: "ceiling", u: "unknown"};
+    if (kinds[key.toLowerCase()]) {
+      event.preventDefault();
+      saveInteraction(kinds[key.toLowerCase()]);
+    }
+    return;
+  }
+  if (keyChord === "S") {
+    if (key.toLowerCase() === "a") {
+      event.preventDefault();
+      keyChord = null;
+      markServeOutcome("ace");
+    } else if (key.toLowerCase() === "m") {
+      event.preventDefault();
+      keyChord = null;
+      markServeOutcome("service_error");
+    } else if (key.toLowerCase() === "n") {
+      event.preventDefault();
+      keyChord = null;
+      markServeOutcome("neither_ace_nor_service_error");
+    }
+    return;
+  }
+  if (keyChord === "P") {
+    if (key.toLowerCase() === "r") {
+      event.preventDefault();
+      keyChord = null;
+      startPlayback();
+    } else if (key.toLowerCase() === "s") {
+      event.preventDefault();
+      keyChord = null;
+      pausePlayback(true);
+    } else if (key === "ArrowUp") {
+      event.preventDefault();
+      keyChord = null;
+      setReplaySpeed((replaySpeed() || 1) * 2);
+    } else if (key === "ArrowDown") {
+      event.preventDefault();
+      keyChord = null;
+      setReplaySpeed((replaySpeed() || 1) / 2);
+    }
+    return;
+  }
+  if (editable) return;
+  if (key === "b") {
+    event.preventDefault();
+    markServeStart();
+  } else if (key === "s") {
+    event.preventDefault();
+    markServeStrike();
+  } else if (key === "I") {
+    event.preventDefault();
+    wasPlayingBeforeInteraction = playing;
+    pausePlayback(false);
+    keyChord = "I";
+    interactionPending = true;
+    pendingInteractionPosition = null;
+    message("Interaction: click position, then press p/n/f/w/c/u");
+  } else if (key === "S") {
+    event.preventDefault();
+    keyChord = "S";
+    message("Serve outcome: press a/m/n (ace/service mistake/neither)");
+  } else if (key === "P") {
+    event.preventDefault();
+    keyChord = "P";
+    message("Playback: press r/s or Arrow Up/Down");
+  }
+});
+$("playback-speed").addEventListener("change", () => {
+  const speed = replaySpeed();
+  if (speed === null) {
+    message("Replay speed must be between 0.1× and 4×.");
+    return;
+  }
+  if ($("video")) $("video").playbackRate = speed;
+  message(`Replay speed ${speed}×`);
 });
 $("prev").addEventListener("click", () => {
   pausePlayback(false);
@@ -478,6 +663,7 @@ fetch("state").then(response => {
 }).then(state => {
   data = state.data;
   serverRevision = state.revision;
+  scoreProgression = state.score_progression || null;
   const video = $("video");
   if (!video.getAttribute("src")) video.src = "video";
   return showFrame(state.start_frame);

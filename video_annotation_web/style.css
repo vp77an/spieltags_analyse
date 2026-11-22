@@ -4,6 +4,8 @@ h1 { font-size: 1.4rem; margin-bottom: .3rem; }
 input, select, button { font: inherit; }
 input[type=number] { width: 7em; }
 input[type=text] { width: 7em; }
+#rally { width: 6em; }
+#rally-number { width: 5em; }
 #playback-speed { width: 5em; }
 button { padding: .3rem .6rem; }
 #status { min-height: 1.5em; font-weight: 600; }

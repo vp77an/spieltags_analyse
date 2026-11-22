@@ -19,7 +19,7 @@ SERVICE_SIDES = ("near", "far")
 RALLY_OUTCOMES = ("", "ace", "service_error", "neither_ace_nor_service_error", "uncertain")
 TRACKING_STATUSES = ("unknown", "partial", "complete")
 SERVE_STATUSES = ("unknown", "unverified", "confirmed")
-INTERACTION_TYPES = ("player", "floor", "net", "unknown")
+INTERACTION_TYPES = ("player", "floor", "net", "wall", "ceiling", "unknown")
 INTERACTION_PHASES = ("serve", "rally", "after_rally", "unknown")
 EVIDENCE_TYPES = ("manual", "detector", "inferred")
 
@@ -177,6 +177,13 @@ def validate_rally_annotations(data: Any, identity: dict[str, Any]) -> None:
                 or interval[0] > interval[1]
             ):
                 raise ValueError(f"Invalid rally serve interval: {rally_label}")
+        interval_start = serve.get("interval_start_frame")
+        if interval_start is not None and (
+            not isinstance(interval_start, int)
+            or isinstance(interval_start, bool)
+            or not 0 <= interval_start < frame_count
+        ):
+            raise ValueError(f"Invalid rally serve interval start: {rally_label}")
         strike = serve.get("strike_frame")
         if strike is not None and (
             not isinstance(strike, int)

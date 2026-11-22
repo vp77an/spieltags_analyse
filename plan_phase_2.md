@@ -289,3 +289,7 @@ would be useful. Keep some complete matches untouched as holdouts.
   Context is review-required and not yet trained or calibrated.
 - 2026-11-21: Real-frame MS3 verification added a missing-HOG fallback:
   unsupported OpenCV builds return no person boxes instead of crashing.
+- 2026-11-22: The annotator gained native serve/interaction keyboard chords,
+  Sn for neither, wall/ceiling interaction types, automatic set/rally labels,
+  automatic serving-team lookup from the scoreboard CSV, and removal of the
+  redundant serve interval end.

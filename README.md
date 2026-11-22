@@ -338,7 +338,25 @@ Seek by frame or approximate time, step one frame at a time, or use **Play**
 and **Pause** with a replay-speed field from 0.1× to 4×. Manual seek and frame
 stepping pause playback. Playback uses native MP4 range streaming rather than
 fetching a JPEG for every frame, so replay speed should track the selected
-multiplier instead of server frame/JPEG decoding. Use zoom plus scroll to mark tiny balls. For court corners, choose **Four court corners**
+multiplier instead of server frame/JPEG decoding. Set and rally numbers generate
+the rally label automatically. The serving team is filled from
+`analysis/score_progression.csv` when that file is available; use
+`--score-progression` for another CSV. Use zoom plus scroll to mark tiny balls.
+
+Keyboard shortcuts:
+
+- `b`: mark serve interval start.
+- `s`: mark the serve strike.
+- `I`, then a position click, then `p/n/f/w/c/u`: mark
+  player/net/floor/wall/ceiling/unknown interaction.
+- `S` then `a/m/n`: mark the current serve ace/service mistake/neither.
+- `P` then `r/s`: resume/pause replay.
+- `P` then Arrow Up/Arrow Down: double/halve replay speed.
+- `Escape`: cancel a pending interaction or chord.
+
+The serve interval has no end marker. Its start is the annotated
+setup/toss/pre-serve cue and the separate strike frame ends the serve action.
+For court corners, choose **Four court corners**
 and click the four positions in any order: the upper two become far and the
 lower two near, with left/right determined from image coordinates. Check the
 labels; if perspective makes that assignment ambiguous, mark the individual

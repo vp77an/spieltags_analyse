@@ -14,7 +14,7 @@ OUTCOMES = (
     "service_error",
     "neither_ace_nor_service_error",
 )
-INTERACTION_TYPES = ("player", "floor", "net", "unknown")
+INTERACTION_TYPES = ("player", "floor", "net", "wall", "ceiling", "unknown")
 INTERACTION_PHASES = ("serve", "rally", "after_rally", "unknown")
 EVIDENCE_TYPES = ("manual", "detector", "inferred")
 TRACKING_STATUSES = ("unknown", "partial", "complete")
@@ -188,6 +188,8 @@ def validate_scouting_match(data: Any) -> dict[str, Any]:
                     or any(not _validate_frame(frame, frame_count) for frame in serve["interval"])
                     or serve["interval"][0] > serve["interval"][1]
                 ))
+            or (serve.get("interval_start_frame") is not None
+                and not _validate_frame(serve["interval_start_frame"], frame_count))
         ):
             raise ValueError(f"Rally {number} has an invalid serve interval or confidence.")
         position = serve.get("position")

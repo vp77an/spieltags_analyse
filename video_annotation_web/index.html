@@ -28,6 +28,8 @@
       <option value="interaction_player">Player interaction (click position)</option>
       <option value="interaction_floor">Floor interaction (click position)</option>
       <option value="interaction_net">Net interaction (click position)</option>
+      <option value="interaction_wall">Wall interaction (click position)</option>
+      <option value="interaction_ceiling">Ceiling interaction (click position)</option>
       <option value="interaction_unknown">Unknown interaction (click position)</option>
       <option value="service_near">Near-side serving region (polygon)</option>
       <option value="service_far">Far-side serving region (polygon)</option>
@@ -48,9 +50,9 @@
     <button id="remove-landmark" type="button">Remove selected landmark or region</button>
   </div>
   <div class="toolbar">
-    <label>Rally (e.g. 1-01) <input id="rally" type="text"></label>
-    <label>Set <input id="rally-set" type="number" min="1" step="1"></label>
-    <label>Serving team <input id="serving-team" type="text"></label>
+    <label>Set <input id="rally-set" type="number" min="1" step="1" value="1"></label>
+    <label>Rally # <input id="rally-number" type="number" min="0" step="1" value="0"></label>
+    <label>Rally <input id="rally" type="text" readonly></label>
     <label>Split <select id="split"><option value="unassigned">Unassigned</option><option value="development">Development</option><option value="test">Test</option></select></label>
     <label>Outcome <select id="rally-outcome">
       <option value="">Unknown/not reviewed</option>
@@ -72,7 +74,6 @@
     </select></label>
     <button id="serve-start" type="button">Serve interval start</button>
     <button id="serve-strike" type="button">Mark serve strike</button>
-    <button id="serve-end" type="button">Serve interval end</button>
     <button id="serve-clear" type="button">Clear serve</button>
     <button id="remove-interaction" type="button">Remove interaction at frame</button>
     <button id="occluded" type="button">Ball occluded</button>
@@ -102,5 +103,14 @@
     Mark the approximate serve interval and strike when visible, plus only clear player/floor/net interactions.
     Interaction and outcome labels are manual review evidence, not automatic decisions.
     Occluded frames are excluded from detection scores; absent and unknown frames remain explicitly labeled.</p>
+  <p><strong>Keyboard shortcuts</strong>:
+    <code>b</code> marks serve interval start; <code>s</code> marks the serve strike;
+    <code>I</code> starts an interaction mark, pauses playback, waits for a position click, then
+    <code>p/n/f/w/c/u</code> selects player/net/floor/wall/ceiling/unknown;
+    <code>S</code> then <code>a/m/n</code> marks the current serve as ace/service mistake/neither;
+    <code>P</code> then <code>r</code>/<code>s</code> resumes/pauses playback;
+    <code>P</code> then Arrow Up/Arrow Down doubles/halves replay speed.
+    Set and rally numbers generate the rally label automatically; interaction indexes are added in order.
+    Playback shortcuts work while replay is running. Escape cancels a pending chord or interaction mark.</p>
 </body>
 </html>
