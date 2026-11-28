@@ -292,19 +292,45 @@ def make_handler(video: Path, destination: Path, start_frame: int,
                     raise ValueError("Invalid annotation document size.")
                 request = json.loads(self.rfile.read(length))
                 if not isinstance(request, dict) or request.get("revision") != revision:
-                    self._send(409, b"Another tab saved newer annotations; reload before saving.", "text/plain")
+                    self._send(
+                        409,
+                        json.dumps({
+                            "revision": revision,
+                            "external_edit": False,
+                            "error": "Another save has advanced the server revision.",
+                        }).encode(),
+                        "application/json",
+                    )
                     return
                 candidate = request.get("data")
                 if not isinstance(candidate, dict):
                     raise ValueError("Annotation document must be an object.")
                 if file_contents(destination) != original:
-                    self._send(409, b"Annotation file changed externally; reload before saving.", "text/plain")
+                    self._send(
+                        409,
+                        json.dumps({
+                            "revision": revision,
+                            "external_edit": True,
+                            "error": "Annotation file changed externally; reload before saving.",
+                        }).encode(),
+                        "application/json",
+                    )
                     return
+                candidate = normalize_rally_assignments(
+                    candidate,
+                    identity,
+                    score_state["rally_windows"],
+                    score_state["rally_serving_teams"],
+                )
                 save_annotations(destination, candidate, identity)
                 data = candidate
                 original = file_contents(destination)
                 revision += 1
-                self._send(200, json.dumps({"revision": revision}).encode(), "application/json")
+                self._send(
+                    200,
+                    json.dumps({"revision": revision, "data": candidate, "flushed": True}).encode(),
+                    "application/json",
+                )
             except (OSError, ValueError, UnicodeDecodeError) as error:
                 self._send(400, str(error).encode(), "text/plain; charset=utf-8")
 

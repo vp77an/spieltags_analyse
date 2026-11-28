@@ -8,13 +8,69 @@ let pendingInteractionPosition = null, wasPlayingBeforeInteraction = false;
 let ballMarkPending = false, wasPlayingBeforeBall = false;
 let imageUrl = null, seekInProgress = false;
 let playbackOperationId = 0, customSlowPlayback = false, customSlowLastTimestamp = null;
+let saveInProgress = false, saveQueued = false, localBackupKey = null;
 const svgNS = "http://www.w3.org/2000/svg";
 
 function message(text) { $("status").textContent = text; }
+function localBackupKeyForCurrentVideo() {
+  if (!data || !data.video) return null;
+  const identity = data.video;
+  return `spieltags_analyse:unsaved:${identity.filename}:${identity.sample_sha256}`;
+}
+function backupUnsavedAnnotations() {
+  if (!dirty || !data) return;
+  localBackupKey = localBackupKeyForCurrentVideo();
+  if (!localBackupKey) return;
+  try {
+    localStorage.setItem(localBackupKey, JSON.stringify({
+      saved_at: new Date().toISOString(),
+      server_revision: serverRevision,
+      data,
+    }));
+  } catch (_error) {
+    // The browser may deny storage; the in-memory document remains dirty.
+  }
+}
+function clearUnsavedBackup() {
+  if (!localBackupKey) localBackupKey = localBackupKeyForCurrentVideo();
+  if (!localBackupKey) return;
+  try { localStorage.removeItem(localBackupKey); } catch (_error) {}
+}
+function restoreUnsavedBackup(state) {
+  localBackupKey = `spieltags_analyse:unsaved:${state.data.video.filename}:${state.data.video.sample_sha256}`;
+  try {
+    const raw = localStorage.getItem(localBackupKey);
+    if (!raw) return false;
+    const backup = JSON.parse(raw);
+    if (!backup || !backup.data || backup.data.video !== undefined &&
+        backup.data.video.sample_sha256 !== state.data.video.sample_sha256) return false;
+    if (JSON.stringify(backup.data) === JSON.stringify(state.data)) {
+      clearUnsavedBackup();
+      return false;
+    }
+    if (backup.data.landmarks && typeof backup.data.landmarks === "object") {
+      const validLandmarks = new Set([
+        "near_left", "near_right", "far_left", "far_right",
+        "net_top_left", "net_top_right", "antenna_top_left", "antenna_top_right"
+      ]);
+      for (const name of Object.keys(backup.data.landmarks)) {
+        if (!validLandmarks.has(name)) delete backup.data.landmarks[name];
+      }
+    }
+    data = backup.data;
+    dirty = true;
+    revision = Math.max(1, revision + 1);
+    return true;
+  } catch (_error) {
+    return false;
+  }
+}
 function changed(text) {
   dirty = true;
   revision++;
   message(`${text} — unsaved`);
+  if (saveInProgress) saveQueued = true;
+  backupUnsavedAnnotations();
 }
 function ensureRallyAnnotation(label = $("rally").value.trim()) {
   if (!label) return null;
@@ -522,12 +578,12 @@ $("overlay").addEventListener("click", event => {
     });
     draw();
     changed(`Marked ${kind} interaction at frame ${index}`);
+  } else if (mode === "ball_point") {
+    setBallPoint([x, y]);
   } else if (mode !== "ball") {
     data.landmarks[mode] = {point: [x, y], frame: index, uncertain: $("uncertain").checked};
     draw();
     changed(`Marked ${mode}`);
-  } else if (mode === "ball_point") {
-    setBallPoint([x, y]);
   } else if (!pending) {
     pending = [x, y];
     draw();
@@ -769,7 +825,7 @@ window.addEventListener("keydown", event => {
   }
   if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "s") {
     event.preventDefault();
-    $("save").click();
+    saveAnnotations();
     return;
   }
   if (event.altKey && key === "ArrowLeft") {
@@ -922,30 +978,87 @@ $("go-time").addEventListener("click", () => {
 $("play").addEventListener("click", startPlayback);
 $("pause").addEventListener("click", () => pausePlayback(true));
 $("zoom").addEventListener("change", () => { $("image-wrap").style.width = `${100 * Number($("zoom").value)}%`; });
-$("save").addEventListener("click", async () => {
+async function postAnnotationSave(revisionToSend) {
+  return fetch("save", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({revision: revisionToSend, data}),
+  });
+}
+async function readSaveResponse(response) {
+  const text = await response.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch (_error) {
+    return text;
+  }
+}
+async function saveAnnotations() {
   if (pending || draft.length) { message("Finish or cancel the current marking before saving."); return; }
+  if (saveInProgress) {
+    saveQueued = true;
+    message("Save in progress; latest changes are queued.");
+    return;
+  }
+  saveInProgress = true;
+  saveQueued = false;
   const savedRevision = revision;
-  $("save").disabled = true;
   $("save").setAttribute("aria-busy", "true");
   $("save").textContent = "Saving...";
   try {
-    const response = await fetch("save", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({revision: serverRevision, data})});
-    if (!response.ok) throw new Error(await response.text());
-    serverRevision = (await response.json()).revision;
-    if (revision === savedRevision) dirty = false;
-    message(dirty ? "Saved earlier changes; newer changes remain unsaved." : "Annotations saved.");
+    let response = await postAnnotationSave(serverRevision);
+    if (response.status === 409) {
+      const conflict = await readSaveResponse(response);
+      if (conflict && conflict.external_edit === false) {
+        serverRevision = conflict.revision;
+        response = await postAnnotationSave(serverRevision);
+      } else {
+        throw new Error(
+          typeof conflict === "object" ? (conflict.error || "Save conflict.") : String(conflict || "Save conflict.")
+        );
+      }
+    }
+    if (!response.ok) {
+      const failure = await readSaveResponse(response);
+      throw new Error(
+        typeof failure === "object" ? (failure.error || "Save failed.") : String(failure || "Save failed.")
+      );
+    }
+    const result = await readSaveResponse(response);
+    if (!result || typeof result !== "object") throw new Error("Save response was invalid.");
+    serverRevision = result.revision;
+    if (revision === savedRevision) {
+      if (result.data) data = result.data;
+      dirty = false;
+    }
+    if (!dirty) clearUnsavedBackup();
+    message(dirty
+      ? "Saved earlier changes and flushed them to disk; newer changes remain unsaved."
+      : (result.flushed ? "Annotations saved and flushed to disk." : "Annotations saved."));
     $("save").textContent = dirty ? "Save annotations" : "Saved";
-  } catch (error) { message(`Save failed: ${error.message}`); }
-  finally {
-    $("save").disabled = false;
-    $("save").removeAttribute("aria-busy");
-    if (!$("save").textContent.includes("Saved")) $("save").textContent = "Save annotations";
+  } catch (error) {
+    dirty = true;
+    backupUnsavedAnnotations();
+    message(`Save failed: ${error.message}`);
   }
-});
+  finally {
+    saveInProgress = false;
+    $("save").removeAttribute("aria-busy");
+    $("save").textContent = dirty ? "Save annotations" : "Saved";
+  }
+  if (saveQueued) {
+    saveQueued = false;
+    await saveAnnotations();
+  }
+}
+$("save").addEventListener("click", saveAnnotations);
 window.addEventListener("beforeunload", event => {
   pausePlayback(false);
-  if (dirty) event.preventDefault();
+  if (dirty) {
+    backupUnsavedAnnotations();
+    event.preventDefault();
+  }
 });
 $("video").addEventListener("error", () => {
   if (playing) pausePlayback(false);
@@ -958,6 +1071,9 @@ fetch("state").then(response => {
   data = state.data;
   serverRevision = state.revision;
   scoreProgression = state.score_progression || null;
+  if (restoreUnsavedBackup(state)) {
+    message("Recovered unsaved browser backup. Press Ctrl+S to save it.");
+  }
   const video = $("video");
   if (!video.getAttribute("src")) video.src = "video";
   return showFrame(state.start_frame);

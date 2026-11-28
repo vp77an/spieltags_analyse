@@ -317,3 +317,7 @@ would be useful. Keep some complete matches untouched as holdouts.
   labels, and treats `N`/Next rally or set/rally-number changes as explicit
   `start_frame` boundaries. The live test annotation file was normalized by the
   same code path.
+- 2026-11-28: Save handling now uses an atomic, fsync-flushed JSON write.
+  Repeated Ctrl+S presses queue the latest document, stale revisions retry
+  safely, external file edits do not overwrite silently, and browser
+  localStorage retains dirty work for recovery.

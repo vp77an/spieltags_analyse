@@ -364,6 +364,13 @@ Keyboard shortcuts:
 - `N`: advance to the next rally label and mark the current frame as its explicit start.
 - `Escape`: cancel a pending interaction or chord.
 
+Ctrl+S is not just a browser-state update: it posts the complete document to
+the local server, writes it with an atomic replacement, fsyncs the file and
+containing directory, and only returns success after that flush completes.
+Repeated Ctrl+S presses queue one follow-up save of the latest document rather
+than disabling saving or overwriting newer changes. Unsaved changes are also
+backed in browser local storage and restored on the next page open.
+
 Floor, wall, ceiling and unknown interactions are saved with `ends_rally: true`
 and produce rally-ending evidence in the timeline classifier. Player
 interactions do not end the rally. Net interactions do not end the rally

@@ -690,6 +690,16 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "rallyLabelForFrame" in script
         assert "applyRallyAssignmentForFrame" in script
         assert "rally_windows" in script
+        assert "saveInProgress" in script
+        assert "saveQueued" in script
+        assert "backupUnsavedAnnotations" in script
+        assert "restoreUnsavedBackup" in script
+        assert "localStorage" in script
+        assert "async function saveAnnotations" in script
+        assert "flushed to disk" in script
+        assert "validLandmarks" in script
+        assert script.index('mode === "ball_point"') < script.index('mode !== "ball"')
+        assert '$("save").disabled = true' not in script
         assert '$("video").style.display = "block"' in script
         with urllib.request.urlopen(base + "index.html") as response:
             page = response.read().decode("utf-8")
@@ -738,14 +748,28 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert forbidden.value.code == 403
         with save(origin, 0) as response:
             assert response.status == 200
-            assert json.load(response)["revision"] == 1
+            payload = json.load(response)
+            assert payload["revision"] == 1
+            assert payload["flushed"] is True
+        with save(origin, 1) as response:
+            payload = json.load(response)
+            assert response.status == 200
+            assert payload["revision"] == 2
+            assert payload["flushed"] is True
+            assert payload["data"]["rally_annotations"] == {}
         with pytest.raises(urllib.error.HTTPError) as stale:
             save(origin, 0)
         assert stale.value.code == 409
+        stale_payload = json.loads(stale.value.read().decode("utf-8"))
+        assert stale_payload["revision"] == 2
+        assert stale_payload["external_edit"] is False
         destination.write_text("external edit", encoding="utf-8")
         with pytest.raises(urllib.error.HTTPError) as conflict:
-            save(origin, 1)
+            save(origin, 2)
         assert conflict.value.code == 409
+        conflict_payload = json.loads(conflict.value.read().decode("utf-8"))
+        assert conflict_payload["revision"] == 2
+        assert conflict_payload["external_edit"] is True
         assert destination.read_text(encoding="utf-8") == "external edit"
     finally:
         server.shutdown()

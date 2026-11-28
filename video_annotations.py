@@ -668,8 +668,15 @@ def save_annotations(path: Path, data: dict[str, Any], identity: dict[str, Any])
             temporary = output.name
             json.dump(data, output, indent=2, allow_nan=False)
             output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
         os.replace(temporary, path)
         temporary = None
+        directory_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
     finally:
         if temporary is not None:
             os.unlink(temporary)
