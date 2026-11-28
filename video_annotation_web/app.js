@@ -138,7 +138,9 @@ async function startPlayback() {
   const video = $("video");
   nativeActive = true;
   $("video").style.display = "block";
-  $("image").style.display = "none";
+  // Keep the frame image as the layout holder for the absolutely positioned
+  // native video element. Removing it collapsed the image wrapper to zero height.
+  $("image").style.display = "block";
   if (!video.getAttribute("src")) video.src = "video";
   const seekToFrame = () => {
     video.currentTime = Math.min(

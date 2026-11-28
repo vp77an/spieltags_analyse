@@ -432,6 +432,7 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "interactionPending" in script
         assert "ArrowUp" in script
         assert "startBallMark" in script
+        assert '$("video").style.display = "block"' in script
         with urllib.request.urlopen(base + "index.html") as response:
             page = response.read().decode("utf-8")
         assert "interaction_player" in page
@@ -447,6 +448,11 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "interaction_ceiling" in page
         assert "<code>S</code> then <code>a/m/n</code>" in page
         assert 'id="serve-end"' not in page
+        with urllib.request.urlopen(base + "style.css") as response:
+            style = response.read().decode("utf-8")
+        assert "#video" in style
+        assert "object-fit: contain" in style
+        assert "z-index: 2" in style
         range_request = urllib.request.Request(
             base + "video",
             headers={"Range": "bytes=0-9"},

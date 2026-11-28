@@ -142,7 +142,10 @@ def make_handler(video: Path, destination: Path, start_frame: int,
                     chunk = source.read(min(1024 * 1024, remaining))
                     if not chunk:
                         break
-                    self.wfile.write(chunk)
+                    try:
+                        self.wfile.write(chunk)
+                    except (BrokenPipeError, ConnectionResetError):
+                        return
                     remaining -= len(chunk)
 
         def do_GET(self) -> None:
@@ -180,6 +183,8 @@ def make_handler(video: Path, destination: Path, start_frame: int,
                     self._send(200, encoded.tobytes(), "image/jpeg")
                 else:
                     self._send(404, b"Not found", "text/plain")
+            except (BrokenPipeError, ConnectionResetError):
+                return
             except (OSError, ValueError) as error:
                 self._send(400, str(error).encode(), "text/plain; charset=utf-8")
 
