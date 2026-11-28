@@ -527,6 +527,22 @@ function setReplaySpeed(speed) {
   if ($("video")) $("video").playbackRate = bounded;
   message(`Replay speed ${bounded}×`);
 }
+async function jumpBySeconds(seconds) {
+  const wasPlaying = playing;
+  pausePlayback(false);
+  const target = Math.max(
+    0,
+    Math.min(
+      data.video.frame_count - 1,
+      Math.round(index + seconds * data.video.fps)
+    )
+  );
+  const loaded = await showFrame(target);
+  if (loaded) {
+    message(`Jumped ${seconds > 0 ? "+" : ""}${seconds.toFixed(1)} seconds`);
+    if (wasPlaying) await startPlayback();
+  }
+}
 function startBallMark() {
   wasPlayingBeforeBall = playing;
   pausePlayback(false);
@@ -575,13 +591,35 @@ function saveInteraction(kind) {
   wasPlayingBeforeInteraction = false;
 }
 window.addEventListener("keydown", event => {
+  const key = event.key;
+  if (event.shiftKey) {
+    if (key === "ArrowLeft") {
+      event.preventDefault();
+      jumpBySeconds(-1);
+      return;
+    }
+    if (key === "ArrowRight") {
+      event.preventDefault();
+      jumpBySeconds(1);
+      return;
+    }
+    if (key === "ArrowUp") {
+      event.preventDefault();
+      setReplaySpeed((replaySpeed() || 1) * 2);
+      return;
+    }
+    if (key === "ArrowDown") {
+      event.preventDefault();
+      setReplaySpeed((replaySpeed() || 1) / 2);
+      return;
+    }
+  }
   const editable = event.target && (
     (typeof event.target.matches === "function" &&
       event.target.matches("input, textarea, select")) ||
     event.target.isContentEditable === true
   );
   if (editable && keyChord === null) return;
-  const key = event.key;
   if (key === "Escape" && (keyChord || interactionPending || ballMarkPending)) {
     keyChord = null;
     interactionPending = false;
@@ -628,14 +666,6 @@ window.addEventListener("keydown", event => {
       event.preventDefault();
       keyChord = null;
       pausePlayback(true);
-    } else if (key === "ArrowUp") {
-      event.preventDefault();
-      keyChord = null;
-      setReplaySpeed((replaySpeed() || 1) * 2);
-    } else if (key === "ArrowDown") {
-      event.preventDefault();
-      keyChord = null;
-      setReplaySpeed((replaySpeed() || 1) / 2);
     }
     return;
   }
@@ -664,7 +694,7 @@ window.addEventListener("keydown", event => {
   } else if (key === "P") {
     event.preventDefault();
     keyChord = "P";
-    message("Playback: press r/s or Arrow Up/Down");
+    message("Playback: press r/s");
   }
 });
 $("playback-speed").addEventListener("change", () => {

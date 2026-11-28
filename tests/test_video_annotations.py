@@ -431,6 +431,9 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "saveInteraction" in script
         assert "interactionPending" in script
         assert "ArrowUp" in script
+        assert "ArrowLeft" in script
+        assert "ArrowRight" in script
+        assert "jumpBySeconds" in script
         assert "startBallMark" in script
         assert '$("video").style.display = "block"' in script
         with urllib.request.urlopen(base + "index.html") as response:
