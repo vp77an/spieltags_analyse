@@ -335,7 +335,7 @@ when finished. The server listens only on `127.0.0.1`; do not share its
 unguessable URL. Use `--no-browser` to open the printed URL yourself.
 
 Seek by frame or approximate time, step one frame at a time, or use **Play**
-and **Pause** with a replay-speed field from 0.1× to 4×. Manual seek and frame
+and **Pause** with a replay-speed field from 0.01× to 4×. Manual seek and frame
 stepping pause playback. Playback uses native MP4 range streaming rather than
 fetching a JPEG for every frame, so replay speed should track the selected
 multiplier instead of server frame/JPEG decoding. Set and rally numbers generate

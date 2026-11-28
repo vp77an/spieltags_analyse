@@ -440,7 +440,13 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "event.altKey" in script
         assert "event.ctrlKey" in script
         assert 'key.toLowerCase() === "s"' in script
+        assert "playbackOperationId" in script
+        assert "waitForNativeVideoReady" in script
+        assert "customSlowPlayback" in script
+        assert "customSlowFrameLoop" in script
         assert 'key === " " || key === "Spacebar"' in script
+        assert "event.repeat" in script
+        assert "playbackOperationId" in script
         assert "startBallMark" in script
         assert '$("video").style.display = "block"' in script
         with urllib.request.urlopen(base + "index.html") as response:
@@ -450,6 +456,7 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert 'id="play"' in page
         assert 'id="pause"' in page
         assert 'id="playback-speed"' in page
+        assert 'min="0.01"' in page
         assert 'id="rally-number"' in page
         assert "Ball point (one click)" in page
         assert "<code>B</code>" in page

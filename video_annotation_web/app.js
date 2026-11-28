@@ -7,6 +7,7 @@ let scoreProgression = null, keyChord = null, interactionPending = false;
 let pendingInteractionPosition = null, wasPlayingBeforeInteraction = false;
 let ballMarkPending = false, wasPlayingBeforeBall = false;
 let imageUrl = null, seekInProgress = false;
+let playbackOperationId = 0, customSlowPlayback = false, customSlowLastTimestamp = null;
 const svgNS = "http://www.w3.org/2000/svg";
 
 function message(text) { $("status").textContent = text; }
@@ -74,17 +75,20 @@ function updateRallyLabelFromControls(updateFrame = false) {
 }
 function replaySpeed() {
   const value = Number($("playback-speed").value);
-  if (!Number.isFinite(value) || value < 0.1 || value > 4) {
+  if (!Number.isFinite(value) || value < 0.01 || value > 4) {
     return null;
   }
   return value;
 }
 function pausePlayback(updateStatus = true) {
+  playbackOperationId += 1;
   if (playbackTimer !== null) clearTimeout(playbackTimer);
   if (playbackAnimationFrame !== null) cancelAnimationFrame(playbackAnimationFrame);
   playbackTimer = null;
   playbackAnimationFrame = null;
   playing = false;
+  customSlowPlayback = false;
+  customSlowLastTimestamp = null;
   if ($("video")) $("video").pause();
   if ($("play")) $("play").disabled = false;
   if ($("pause")) $("pause").disabled = true;
@@ -125,16 +129,57 @@ function playbackFrameLoop() {
   }
   playbackAnimationFrame = requestAnimationFrame(playbackFrameLoop);
 }
+function customSlowFrameLoop(timestamp) {
+  if (!playing || !customSlowPlayback) return;
+  const video = $("video");
+  if (customSlowLastTimestamp === null) {
+    customSlowLastTimestamp = timestamp;
+  } else {
+    const elapsedSeconds = (timestamp - customSlowLastTimestamp) / 1000;
+    customSlowLastTimestamp = timestamp;
+    const speed = replaySpeed() || 1;
+    if (Number.isFinite(video.duration)) {
+      video.currentTime = Math.min(
+        video.duration,
+        video.currentTime + elapsedSeconds * speed
+      );
+      updateFrameFromVideo();
+    }
+  }
+  if (video.ended || index >= data.video.frame_count - 1) {
+    pausePlayback(false);
+    message(`Playback ended at frame ${index}`);
+    return;
+  }
+  playbackAnimationFrame = requestAnimationFrame(customSlowFrameLoop);
+}
+function waitForNativeVideoReady(video, timeoutMs = 2000) {
+  if (video.readyState >= 2) return Promise.resolve();
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      video.removeEventListener("loadeddata", finish);
+      video.removeEventListener("canplay", finish);
+      resolve();
+    };
+    video.addEventListener("loadeddata", finish, {once: true});
+    video.addEventListener("canplay", finish, {once: true});
+    setTimeout(finish, timeoutMs);
+  });
+}
 async function startPlayback() {
   const speed = replaySpeed();
   if (speed === null) {
-    message("Replay speed must be between 0.1× and 4×.");
+    message("Replay speed must be between 0.01× and 4×.");
     return;
   }
   if (index >= data.video.frame_count - 1) {
     message("At the final frame; seek before playback.");
     return;
   }
+  const operationId = ++playbackOperationId;
   const video = $("video");
   nativeActive = true;
   $("video").style.display = "block";
@@ -142,6 +187,10 @@ async function startPlayback() {
   // native video element. Removing it collapsed the image wrapper to zero height.
   $("image").style.display = "block";
   if (!video.getAttribute("src")) video.src = "video";
+  video.muted = true;
+  video.playsInline = true;
+  video.setAttribute("playsinline", "");
+  video.disablePictureInPicture = true;
   const seekToFrame = () => {
     video.currentTime = Math.min(
       video.duration || (data.video.frame_count / data.video.fps),
@@ -150,18 +199,42 @@ async function startPlayback() {
   };
   if (video.readyState >= 1) seekToFrame();
   else video.addEventListener("loadedmetadata", seekToFrame, {once: true});
-  video.playbackRate = speed;
+  customSlowPlayback = false;
+  customSlowLastTimestamp = null;
+  try {
+    video.playbackRate = speed;
+  } catch (_error) {
+    video.playbackRate = 1;
+    customSlowPlayback = true;
+  }
   playing = true;
   $("play").disabled = true;
   $("pause").disabled = false;
   message(`Playing at ${speed}×`);
-  try {
-    await video.play();
-    if (playing) playbackFrameLoop();
-  } catch (error) {
-    if (!playing) return;
-    pausePlayback(false);
-    message(`Playback failed: ${error.message}`);
+  if (customSlowPlayback) {
+    video.pause();
+    customSlowLastTimestamp = null;
+    playbackAnimationFrame = requestAnimationFrame(customSlowFrameLoop);
+    return;
+  }
+  await waitForNativeVideoReady(video);
+  if (operationId !== playbackOperationId || !playing) return;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await video.play();
+      if (operationId === playbackOperationId && playing) {
+        playbackFrameLoop();
+      }
+      return;
+    } catch (error) {
+      if (operationId !== playbackOperationId || !playing) return;
+      if (attempt === 0) {
+        await new Promise(resolve => setTimeout(resolve, 120));
+      } else {
+        pausePlayback(false);
+        message(`Playback failed: ${error.message}`);
+      }
+    }
   }
 }
 function element(name, attributes) {
@@ -522,48 +595,67 @@ function markServeOutcome(outcome) {
   changed(`Current serve marked ${label}`);
 }
 function setReplaySpeed(speed) {
-  const bounded = Math.max(0.1, Math.min(4, speed));
+  const bounded = Math.max(0.01, Math.min(4, speed));
   $("playback-speed").value = bounded.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
-  if ($("video")) $("video").playbackRate = bounded;
+  if ($("video")) {
+    try {
+      $("video").playbackRate = bounded;
+      customSlowPlayback = false;
+      customSlowLastTimestamp = null;
+      if (playing && $("video").paused) {
+        $("video").play().catch(() => {});
+        playbackAnimationFrame = requestAnimationFrame(playbackFrameLoop);
+      }
+    } catch (_error) {
+      $("video").playbackRate = 1;
+      customSlowPlayback = playing;
+      customSlowLastTimestamp = null;
+      if (playing) {
+        $("video").pause();
+        playbackAnimationFrame = requestAnimationFrame(customSlowFrameLoop);
+      }
+    }
+  }
   message(`Replay speed ${bounded}×`);
 }
-async function jumpBySeconds(seconds) {
-  if (seekInProgress) return;
-  seekInProgress = true;
-  const wasPlaying = playing;
-  try {
-    pausePlayback(false);
-    const target = Math.max(
-      0,
-      Math.min(
-        data.video.frame_count - 1,
-        Math.round(index + seconds * data.video.fps)
-      )
-    );
-    const loaded = await showFrame(target);
-    if (loaded) {
-      message(`Jumped ${seconds > 0 ? "+" : ""}${seconds.toFixed(1)} seconds`);
-      if (wasPlaying) await startPlayback();
+function setCurrentFrame(target, seekNativeVideo = true) {
+  const next = Math.max(0, Math.min(data.video.frame_count - 1, target));
+  index = next;
+  pending = null;
+  draft = [];
+  $("frame").value = index;
+  $("time").value = (index / data.video.fps).toFixed(3);
+  const label = data.frames[String(index)];
+  if (label) {
+    $("rally").value = label.rally;
+    $("split").value = label.split;
+    ensureRallyAnnotation(label.rally);
+  } else {
+    updateRallyLabelFromControls(false);
+  }
+  syncRallyControls();
+  draw();
+  if (seekNativeVideo && nativeActive) {
+    const video = $("video");
+    if (video.readyState >= 1) {
+      video.currentTime = index / data.video.fps;
     }
-  } finally {
-    seekInProgress = false;
   }
 }
-async function stepByFrame(delta) {
+function jumpBySeconds(seconds) {
   if (seekInProgress) return;
   seekInProgress = true;
-  const wasPlaying = playing;
-  try {
-    pausePlayback(false);
-    const target = Math.max(
-      0,
-      Math.min(data.video.frame_count - 1, index + delta)
-    );
-    const loaded = await showFrame(target);
-    if (loaded && wasPlaying) await startPlayback();
-  } finally {
-    seekInProgress = false;
-  }
+  const target = Math.round(index + seconds * data.video.fps);
+  setCurrentFrame(target, true);
+  seekInProgress = false;
+  message(`Jumped ${seconds > 0 ? "+" : ""}${seconds.toFixed(1)} seconds`);
+}
+function stepByFrame(delta) {
+  if (seekInProgress) return;
+  seekInProgress = true;
+  setCurrentFrame(index + delta, true);
+  seekInProgress = false;
+  message(`Moved ${delta > 0 ? "forward" : "backward"} one frame`);
 }
 function startBallMark() {
   wasPlayingBeforeBall = playing;
@@ -614,7 +706,9 @@ function saveInteraction(kind) {
 }
 window.addEventListener("keydown", event => {
   const key = event.key;
-  if (event.repeat && (event.shiftKey || event.altKey)) {
+  if (event.repeat && (event.shiftKey || event.altKey ||
+      event.ctrlKey || event.metaKey ||
+      key === " " || key === "Spacebar")) {
     event.preventDefault();
     return;
   }
@@ -655,12 +749,6 @@ window.addEventListener("keydown", event => {
       return;
     }
   }
-  const editable = event.target && (
-    (typeof event.target.matches === "function" &&
-      event.target.matches("input, textarea, select")) ||
-    event.target.isContentEditable === true
-  );
-  if (editable && keyChord === null) return;
   if ((key === " " || key === "Spacebar") &&
       keyChord === null && !interactionPending && !ballMarkPending) {
     event.preventDefault();
@@ -668,6 +756,12 @@ window.addEventListener("keydown", event => {
     else startPlayback();
     return;
   }
+  const editable = event.target && (
+    (typeof event.target.matches === "function" &&
+      event.target.matches("input, textarea, select")) ||
+    event.target.isContentEditable === true
+  );
+  if (editable && keyChord === null) return;
   if (key === "Escape" && (keyChord || interactionPending || ballMarkPending)) {
     keyChord = null;
     interactionPending = false;
@@ -732,7 +826,7 @@ window.addEventListener("keydown", event => {
 $("playback-speed").addEventListener("change", () => {
   const speed = replaySpeed();
   if (speed === null) {
-    message("Replay speed must be between 0.1× and 4×.");
+    message("Replay speed must be between 0.01× and 4×.");
     return;
   }
   if ($("video")) $("video").playbackRate = speed;

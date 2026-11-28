@@ -299,6 +299,13 @@ would be useful. Keep some complete matches untouched as holdouts.
 - 2026-11-28: Playback shortcuts were refined: Shift+Arrow Left/Right jumps
   one second and Shift+Arrow Up/Down changes replay speed; Space toggles
   resume/pause. Alt+Arrow Left/Right moves one frame and Ctrl+S saves.
+- 2026-11-28: Replay speed allows 0.01× through 4×.
+- 2026-11-28: Playback seek and key state are guarded against key-repeat and
+  overlapping async seeks. Frame steps and one-second jumps update frame index
+  immediately and native video state without racing the playback loop.
 - 2026-11-28: Fixed native replay layout and range-request disconnect handling
   so the image remains visible and paused/seeked browser requests do not create
   server traceback noise.
+- 2026-11-28: Playback state is now guarded against key-repeat and stale play
+  operations; Space works from the page even while a control is focused, seek
+  jumps use direct frame-index/native-video state, and `Ctrl+S` saves explicitly.
