@@ -293,3 +293,6 @@ would be useful. Keep some complete matches untouched as holdouts.
   Sn for neither, wall/ceiling interaction types, automatic set/rally labels,
   automatic serving-team lookup from the scoreboard CSV, and removal of the
   redundant serve interval end.
+- 2026-11-28: Ball labels support both legacy boxes and one-click point labels.
+  `B` pauses playback, waits for a point click, and resumes; point labels export
+  as fixed-size approximate boxes until true box annotations are available.

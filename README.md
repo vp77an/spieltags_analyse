@@ -345,6 +345,7 @@ the rally label automatically. The serving team is filled from
 
 Keyboard shortcuts:
 
+- `B`: pause, mark one ball point, and resume if playback was running.
 - `b`: mark serve interval start.
 - `s`: mark the serve strike.
 - `I`, then a position click, then `p/n/f/w/c/u`: mark
@@ -360,7 +361,11 @@ For court corners, choose **Four court corners**
 and click the four positions in any order: the upper two become far and the
 lower two near, with left/right determined from image coordinates. Check the
 labels; if perspective makes that assignment ambiguous, mark the individual
-corners instead. For the ball, click opposite corners of a box. Choose the
+corners instead. For the ball, choose **Ball point (one click)** and mark the
+visible center, or use the legacy **Ball bounding box** mode for an approximate
+two-click box. Press **B** to pause, mark one ball point, and resume automatically
+if playback was running. A box is still accepted for existing annotations.
+Choose the
 near- and far-side serving regions separately: include where the ball is
 likely to be struck or first visible, not just the server's feet. Click at
 least three corners and press **Finish polygon**. Corners are sorted around
@@ -950,8 +955,9 @@ python export_ball_dataset.py \
   --output ball-training-dataset
 ```
 
-Visible boxes become class `0: ball`, absent frames become negative labels,
-and occluded frames are excluded. Development and test frame splits become
+Visible boxes become class `0: ball`; visible point labels become a small
+approximate box (12 pixels in each direction at 1920px export width) and absent
+frames become negative labels. Occluded frames are excluded. Development and test frame splits become
 `train` and `test`; the export rejects a rally assigned to both splits. The
 manifest records video, frame, rally and normalized box provenance. It also
 writes a `dataset.yaml` for optional external training. The export does not

@@ -123,6 +123,39 @@ def region_distance(point: tuple[float, float], polygon: list[list[float]]) -> f
     return 0.0 if inside else distance
 
 
+def ball_region(
+    label: dict[str, Any],
+    width: int | None = None,
+    height: int | None = None,
+    point_radius_pixels: float = 12,
+) -> list[float] | None:
+    """Return a legacy box or a small approximate box around a point label."""
+    box = label.get("box")
+    if (
+        isinstance(box, list)
+        and len(box) == 4
+        and _coordinates(box, 4)
+        and box[0] < box[2]
+        and box[1] < box[3]
+    ):
+        return [float(value) for value in box]
+    point = label.get("point")
+    if not _coordinates(point, 2):
+        return None
+    px, py = point
+    if width is not None and height is not None:
+        rx = point_radius_pixels / width
+        ry = point_radius_pixels / height
+    else:
+        rx = ry = 0.012
+    return [
+        max(0.0, px - rx),
+        max(0.0, py - ry),
+        min(1.0, px + rx),
+        min(1.0, py + ry),
+    ]
+
+
 def validate_rally_annotations(data: Any, identity: dict[str, Any]) -> None:
     if data is None:
         return
@@ -292,14 +325,25 @@ def validate_annotations(data: Any, identity: dict[str, Any]) -> None:
         if not isinstance(annotation.get("rally", ""), str):
             raise ValueError(f"Invalid rally label for frame {index}.")
         box = annotation.get("box")
+        point = annotation.get("point")
+        if point is not None and not _coordinates(point, 2):
+            raise ValueError(f"Invalid ball point for frame {index}.")
         if visibility == "visible":
-            if (
-                not isinstance(box, list) or not _coordinates(box, 4)
-                or box[0] >= box[2] or box[1] >= box[3]
-            ):
+            valid_box = (
+                isinstance(box, list)
+                and _coordinates(box, 4)
+                and box[0] < box[2]
+                and box[1] < box[3]
+            )
+            valid_point = point is not None
+            if box is not None and not valid_box:
                 raise ValueError(f"Invalid ball box for frame {index}.")
-        elif box is not None:
-            raise ValueError(f"Non-visible frame {index} must not have a box.")
+            if not valid_box and not valid_point:
+                raise ValueError(f"Visible frame {index} needs a ball box or point.")
+        elif box is not None or point is not None:
+            raise ValueError(
+                f"Non-visible frame {index} must not have a ball box or point."
+            )
 
 
 def load_annotations(path: Path, identity: dict[str, Any]) -> dict[str, Any]:

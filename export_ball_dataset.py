@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from video_annotations import load_annotations, read_frame, video_identity
+from video_annotations import ball_region, load_annotations, read_frame, video_identity
 
 
 def safe_name(value: str) -> str:
@@ -62,13 +62,27 @@ def export_ball_dataset(matches: list[tuple[str, Path, Path]], output: Path) -> 
             if visibility == "occluded":
                 continue
             box = frame_label.get("box")
+            point = frame_label.get("point")
+            exported_box = box
+            if visibility == "visible" and box is None and point is not None:
+                exported_box = ball_region(
+                    frame_label,
+                    identity["width"],
+                    identity["height"],
+                    point_radius_pixels=12,
+                )
+            if visibility == "visible" and exported_box is None:
+                raise ValueError(
+                    f"Visible ball frame {frame} in {match_id} needs a box or point."
+                )
             record = {
                 "match_id": match_id,
                 "video": video.name,
                 "frame": frame,
                 "rally": frame_label["rally"],
                 "visibility": visibility,
-                "box_normalized": box,
+                "point_normalized": point,
+                "box_normalized": exported_box,
             }
             split_frames[split_name].append(record)
 

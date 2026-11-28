@@ -5,6 +5,7 @@ let data, index = 0, pending = null, draft = [], dirty = false, revision = 0, se
 let playing = false, playbackTimer = null, playbackAnimationFrame = null, nativeActive = false;
 let scoreProgression = null, keyChord = null, interactionPending = false;
 let pendingInteractionPosition = null, wasPlayingBeforeInteraction = false;
+let ballMarkPending = false, wasPlayingBeforeBall = false;
 let imageUrl = null;
 const svgNS = "http://www.w3.org/2000/svg";
 
@@ -215,9 +216,18 @@ function draw() {
   }
   const label = data.frames[String(index)];
   if (label && label.visibility === "visible") {
-    const [x1, y1, x2, y2] = label.box;
-    overlay.append(element("rect", {x: x1, y: y1, width: x2-x1, height: y2-y1,
-      fill: "none", stroke: "lime", "stroke-width": "2", "vector-effect": "non-scaling-stroke"}));
+    if (Array.isArray(label.point)) {
+      const [x, y] = label.point;
+      overlay.append(element("circle", {
+        cx: x, cy: y, r: 0.006, fill: "lime", fillOpacity: "0.35",
+        stroke: "lime", "stroke-width": "2", "vector-effect": "non-scaling-stroke"
+      }));
+    }
+    if (Array.isArray(label.box)) {
+      const [x1, y1, x2, y2] = label.box;
+      overlay.append(element("rect", {x: x1, y: y1, width: x2-x1, height: y2-y1,
+        fill: "none", stroke: "lime", "stroke-width": "2", "vector-effect": "non-scaling-stroke"}));
+    }
   }
   const rallyLabel = $("rally").value.trim();
   const rally = rallyLabel && data.rally_annotations ? data.rally_annotations[rallyLabel] : null;
@@ -295,15 +305,41 @@ async function showFrame(next) {
   }
 }
 function setLabel(visibility, box = null) {
-  data.frames[String(index)] = {visibility, box, rally: $("rally").value.trim(), split: $("split").value};
+  data.frames[String(index)] = {
+    visibility,
+    box,
+    point: null,
+    rally: $("rally").value.trim(),
+    split: $("split").value,
+  };
   pending = null;
   draw();
   changed(`Frame ${index}: ${visibility}`);
+}
+function setBallPoint(point) {
+  data.frames[String(index)] = {
+    visibility: "visible",
+    box: null,
+    point,
+    rally: $("rally").value.trim(),
+    split: $("split").value,
+  };
+  ballMarkPending = false;
+  pending = null;
+  draft = [];
+  draw();
+  changed(`Ball point marked at frame ${index}`);
+  if (wasPlayingBeforeBall) startPlayback();
+  wasPlayingBeforeBall = false;
 }
 $("overlay").addEventListener("click", event => {
   const bounds = $("overlay").getBoundingClientRect();
   const x = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
   const y = Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height));
+  if (ballMarkPending) {
+    setBallPoint([x, y]);
+    return;
+  }
   if (interactionPending) {
     pendingInteractionPosition = [x, y];
     draw();
@@ -354,6 +390,8 @@ $("overlay").addEventListener("click", event => {
     data.landmarks[mode] = {point: [x, y], frame: index, uncertain: $("uncertain").checked};
     draw();
     changed(`Marked ${mode}`);
+  } else if (mode === "ball_point") {
+    setBallPoint([x, y]);
   } else if (!pending) {
     pending = [x, y];
     draw();
@@ -460,7 +498,11 @@ function markServeStrike() {
   const label = data.frames[String(index)];
   let position = null;
   if (label && label.visibility === "visible") {
-    position = [(label.box[0] + label.box[2]) / 2, (label.box[1] + label.box[3]) / 2];
+    if (Array.isArray(label.point)) {
+      position = label.point;
+    } else if (Array.isArray(label.box)) {
+      position = [(label.box[0] + label.box[2]) / 2, (label.box[1] + label.box[3]) / 2];
+    }
   }
   rally.serve.status = "confirmed";
   rally.serve.strike_frame = index;
@@ -482,6 +524,16 @@ function setReplaySpeed(speed) {
   $("playback-speed").value = bounded.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
   if ($("video")) $("video").playbackRate = bounded;
   message(`Replay speed ${bounded}×`);
+}
+function startBallMark() {
+  wasPlayingBeforeBall = playing;
+  pausePlayback(false);
+  ballMarkPending = true;
+  pending = null;
+  draft = [];
+  $("mode").value = "ball_point";
+  draw();
+  message("Ball: click one point, then playback will resume");
 }
 function saveInteraction(kind) {
   if (!pendingInteractionPosition) {
@@ -528,12 +580,15 @@ window.addEventListener("keydown", event => {
   );
   if (editable && keyChord === null) return;
   const key = event.key;
-  if (key === "Escape" && (keyChord || interactionPending)) {
+  if (key === "Escape" && (keyChord || interactionPending || ballMarkPending)) {
     keyChord = null;
     interactionPending = false;
     pendingInteractionPosition = null;
+    ballMarkPending = false;
     if (wasPlayingBeforeInteraction) startPlayback();
+    if (wasPlayingBeforeBall) startPlayback();
     wasPlayingBeforeInteraction = false;
+    wasPlayingBeforeBall = false;
     message("Interaction or chord cancelled.");
     event.preventDefault();
     return;
@@ -583,7 +638,10 @@ window.addEventListener("keydown", event => {
     return;
   }
   if (editable) return;
-  if (key === "b") {
+  if (key === "B") {
+    event.preventDefault();
+    startBallMark();
+  } else if (key === "b") {
     event.preventDefault();
     markServeStart();
   } else if (key === "s") {

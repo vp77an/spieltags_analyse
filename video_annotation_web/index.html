@@ -24,7 +24,8 @@
   </div>
   <div class="toolbar">
     <label>Mark <select id="mode">
-      <option value="ball">Ball bounding box (two clicks)</option>
+      <option value="ball_point">Ball point (one click)</option>
+      <option value="ball">Ball bounding box (legacy, two clicks)</option>
       <option value="interaction_player">Player interaction (click position)</option>
       <option value="interaction_floor">Floor interaction (click position)</option>
       <option value="interaction_net">Net interaction (click position)</option>
@@ -104,6 +105,7 @@
     Interaction and outcome labels are manual review evidence, not automatic decisions.
     Occluded frames are excluded from detection scores; absent and unknown frames remain explicitly labeled.</p>
   <p><strong>Keyboard shortcuts</strong>:
+    <code>B</code> pauses and waits for one ball-position click, then resumes if playback was running;
     <code>b</code> marks serve interval start; <code>s</code> marks the serve strike;
     <code>I</code> starts an interaction mark, pauses playback, waits for a position click, then
     <code>p/n/f/w/c/u</code> selects player/net/floor/wall/ceiling/unknown;

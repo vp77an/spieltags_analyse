@@ -19,7 +19,7 @@ from experiment_ball_candidates import (
 from experiment_ball_track import automatic_seed, track
 from export_ball_dataset import export_ball_dataset
 from video_annotations import (
-    load_annotations, new_annotations, read_frame, region_distance, save_annotations,
+    ball_region, load_annotations, new_annotations, read_frame, region_distance, save_annotations,
     validate_rally_annotations, video_identity
 )
 from video_annotator import make_handler, score_progression_state
@@ -86,6 +86,40 @@ def test_score_progression_serving_team_mapping(tmp_path: Path) -> None:
     }
 
 
+def test_visible_ball_point_roundtrip_and_region(
+    video: Path, tmp_path: Path
+) -> None:
+    identity = video_identity(video)
+    data = new_annotations(identity)
+    data["frames"]["0"] = {
+        "visibility": "visible",
+        "box": None,
+        "point": [0.5, 0.5],
+        "rally": "1-01",
+        "split": "test",
+    }
+    target = tmp_path / "annotations.json"
+    save_annotations(target, data, identity)
+    assert load_annotations(target, identity) == data
+    assert ball_region(data["frames"]["0"], identity["width"], identity["height"]) == [
+        pytest.approx(0.5 - 12 / 80),
+        pytest.approx(0.5 - 12 / 60),
+        pytest.approx(0.5 + 12 / 80),
+        pytest.approx(0.5 + 12 / 60),
+    ]
+
+    invalid = json.loads(json.dumps(data))
+    invalid["frames"]["0"]["point"] = [1.1, 0.5]
+    with pytest.raises(ValueError, match="Invalid ball point"):
+        save_annotations(target, invalid, identity)
+
+    invalid = json.loads(json.dumps(data))
+    invalid["frames"]["0"]["visibility"] = "absent"
+    invalid["frames"]["0"]["point"] = [0.5, 0.5]
+    with pytest.raises(ValueError, match="must not have a ball box or point"):
+        save_annotations(target, invalid, identity)
+
+
 def test_rally_annotations_roundtrip_and_validation(video: Path, tmp_path: Path) -> None:
     identity = video_identity(video)
     data = new_annotations(identity)
@@ -129,6 +163,35 @@ def test_rally_annotations_roundtrip_and_validation(video: Path, tmp_path: Path)
     invalid["rally_annotations"]["1-01"]["serve"]["interval"] = [2, 0]
     with pytest.raises(ValueError, match="Invalid rally serve interval"):
         validate_rally_annotations(invalid["rally_annotations"], identity)
+
+
+def test_ball_point_exports_as_approximate_yolo_box(
+    video: Path, tmp_path: Path
+) -> None:
+    identity = video_identity(video)
+    data = new_annotations(identity)
+    data["frames"] = {
+        "0": {
+            "visibility": "visible",
+            "box": None,
+            "point": [0.5, 0.5],
+            "rally": "1-01",
+            "split": "development",
+        },
+    }
+    annotations = tmp_path / "match.json"
+    save_annotations(annotations, data, identity)
+    output = tmp_path / "point-dataset"
+    result = export_ball_dataset([("match-a", video, annotations)], output)
+    assert result["counts"] == {"train": 1, "test": 0}
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert manifest["samples"][0]["point_normalized"] == [0.5, 0.5]
+    label = (output / "labels" / "train" / "match-a-000000000.txt").read_text()
+    values = [float(value) for value in label.strip().split()]
+    assert values[0] == 0
+    assert values[1:3] == [pytest.approx(0.5), pytest.approx(0.5)]
+    assert values[3] > 0
+    assert values[4] > 0
 
 
 def test_rally_ball_dataset_exports_yolo_visible_and_negative_samples(
@@ -368,6 +431,7 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "saveInteraction" in script
         assert "interactionPending" in script
         assert "ArrowUp" in script
+        assert "startBallMark" in script
         with urllib.request.urlopen(base + "index.html") as response:
             page = response.read().decode("utf-8")
         assert "interaction_player" in page
@@ -376,6 +440,8 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert 'id="pause"' in page
         assert 'id="playback-speed"' in page
         assert 'id="rally-number"' in page
+        assert "Ball point (one click)" in page
+        assert "<code>B</code>" in page
         assert 'id="serving-team"' not in page
         assert "interaction_wall" in page
         assert "interaction_ceiling" in page
