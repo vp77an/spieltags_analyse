@@ -434,6 +434,7 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "ArrowLeft" in script
         assert "ArrowRight" in script
         assert "jumpBySeconds" in script
+        assert 'key === " " || key === "Spacebar"' in script
         assert "startBallMark" in script
         assert '$("video").style.display = "block"' in script
         with urllib.request.urlopen(base + "index.html") as response:
@@ -450,6 +451,7 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "interaction_wall" in page
         assert "interaction_ceiling" in page
         assert "<code>S</code> then <code>a/m/n</code>" in page
+        assert "<code>Space</code>" in page
         assert 'id="serve-end"' not in page
         with urllib.request.urlopen(base + "style.css") as response:
             style = response.read().decode("utf-8")

@@ -351,7 +351,7 @@ Keyboard shortcuts:
 - `I`, then a position click, then `p/n/f/w/c/u`: mark
   player/net/floor/wall/ceiling/unknown interaction.
 - `S` then `a/m/n`: mark the current serve ace/service mistake/neither.
-- `P` then `r/s`: resume/pause replay.
+- `Space`: start/pause replay.
 - Shift+Arrow Left/Right: jump backward/forward by one second.
 - Shift+Arrow Up/Down: double/halve replay speed.
 - `Escape`: cancel a pending interaction or chord.

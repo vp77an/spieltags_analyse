@@ -620,6 +620,13 @@ window.addEventListener("keydown", event => {
     event.target.isContentEditable === true
   );
   if (editable && keyChord === null) return;
+  if ((key === " " || key === "Spacebar") &&
+      keyChord === null && !interactionPending && !ballMarkPending) {
+    event.preventDefault();
+    if (playing) pausePlayback(true);
+    else startPlayback();
+    return;
+  }
   if (key === "Escape" && (keyChord || interactionPending || ballMarkPending)) {
     keyChord = null;
     interactionPending = false;
@@ -657,18 +664,6 @@ window.addEventListener("keydown", event => {
     }
     return;
   }
-  if (keyChord === "P") {
-    if (key.toLowerCase() === "r") {
-      event.preventDefault();
-      keyChord = null;
-      startPlayback();
-    } else if (key.toLowerCase() === "s") {
-      event.preventDefault();
-      keyChord = null;
-      pausePlayback(true);
-    }
-    return;
-  }
   if (editable) return;
   if (key === "B") {
     event.preventDefault();
@@ -691,10 +686,6 @@ window.addEventListener("keydown", event => {
     event.preventDefault();
     keyChord = "S";
     message("Serve outcome: press a/m/n (ace/service mistake/neither)");
-  } else if (key === "P") {
-    event.preventDefault();
-    keyChord = "P";
-    message("Playback: press r/s");
   }
 });
 $("playback-speed").addEventListener("change", () => {
