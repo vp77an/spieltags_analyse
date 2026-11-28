@@ -145,6 +145,7 @@ def test_rally_annotations_roundtrip_and_validation(video: Path, tmp_path: Path)
                 "position": [0.5, 0.5],
                 "evidence": "manual",
                 "confidence": None,
+                "ends_rally": False,
                 "note": "Reception",
             },
         ],
@@ -162,6 +163,11 @@ def test_rally_annotations_roundtrip_and_validation(video: Path, tmp_path: Path)
     invalid = json.loads(json.dumps(data))
     invalid["rally_annotations"]["1-01"]["serve"]["interval"] = [2, 0]
     with pytest.raises(ValueError, match="Invalid rally serve interval"):
+        validate_rally_annotations(invalid["rally_annotations"], identity)
+
+    invalid = json.loads(json.dumps(data))
+    invalid["rally_annotations"]["1-01"]["interactions"][0]["ends_rally"] = "yes"
+    with pytest.raises(ValueError, match="Invalid rally interaction end flag"):
         validate_rally_annotations(invalid["rally_annotations"], identity)
 
 
@@ -448,6 +454,8 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "event.repeat" in script
         assert "playbackOperationId" in script
         assert "startBallMark" in script
+        assert "nextRally" in script
+        assert "ends_rally" in script
         assert '$("video").style.display = "block"' in script
         with urllib.request.urlopen(base + "index.html") as response:
             page = response.read().decode("utf-8")
@@ -465,6 +473,7 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "interaction_ceiling" in page
         assert "<code>S</code> then <code>a/m/n</code>" in page
         assert "<code>Space</code>" in page
+        assert "<code>N</code>" in page
         assert 'id="serve-end"' not in page
         with urllib.request.urlopen(base + "style.css") as response:
             style = response.read().decode("utf-8")

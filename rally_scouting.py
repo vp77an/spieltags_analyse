@@ -251,6 +251,8 @@ def validate_scouting_match(data: Any) -> dict[str, Any]:
             position = interaction.get("position")
             if position is not None and not _validate_normalized_point(position):
                 raise ValueError(f"Rally {number} has an invalid interaction position.")
+            if "ends_rally" in interaction and not isinstance(interaction["ends_rally"], bool):
+                raise ValueError(f"Rally {number} has an invalid rally-end flag.")
 
     return data
 
@@ -300,13 +302,56 @@ def summarize_interaction_timeline(
              if _effective_interaction_type(interaction) == "floor"]
     net = [interaction for interaction in confirmed
            if _effective_interaction_type(interaction) == "net"]
+    wall = [interaction for interaction in confirmed
+            if _effective_interaction_type(interaction) == "wall"]
+    ceiling = [interaction for interaction in confirmed
+               if _effective_interaction_type(interaction) == "ceiling"]
     return {
         "player_interactions": len(player),
         "floor_interactions": len(floor),
         "net_interactions": len(net),
+        "wall_interactions": len(wall),
+        "ceiling_interactions": len(ceiling),
         "unknown_interactions": len(unknown),
         "confirmed_interaction_count": len(confirmed),
         "timeline_complete": rally.get("tracking_status") == "complete",
+    }
+
+
+def rally_end_evidence(
+    rally: dict[str, Any],
+    detector_min_confidence: float = 0.5,
+) -> dict[str, Any] | None:
+    """Return manual or detector end cues; net/player interactions do not end a rally."""
+    if not 0 <= detector_min_confidence <= 1:
+        raise ValueError("Detector confidence threshold must be between zero and one.")
+    candidates = []
+    for interaction in rally.get("interactions", []):
+        kind = _effective_interaction_type(interaction)
+        explicit = interaction.get("ends_rally")
+        is_end_cue = (
+            explicit is True
+            if isinstance(explicit, bool)
+            else kind in ("floor", "wall", "ceiling")
+        )
+        if is_end_cue and _confirmed_interaction(interaction, detector_min_confidence):
+            candidates.append(interaction)
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item["frame"])
+    latest = candidates[-1]
+    kind = _effective_interaction_type(latest)
+    return {
+        "frame": latest["frame"],
+        "time_seconds": latest.get("time_seconds"),
+        "type": kind,
+        "phase": latest.get("phase"),
+        "evidence": latest["evidence"],
+        "status": "review_required",
+        "confidence": None,
+        "reason": (
+            f"A confirmed {kind} interaction is treated as rally-ending evidence."
+        ),
     }
 
 
@@ -323,6 +368,7 @@ def classify_rally_timeline(
             "status": "unknown",
             "reason": "Ball tracking is not complete.",
             "confidence": None,
+            "rally_end_evidence": None,
         }
     serve = rally.get("serve", {})
     if serve.get("status") != "confirmed":
@@ -331,6 +377,7 @@ def classify_rally_timeline(
             "status": "unknown",
             "reason": "Serve contact is not confirmed.",
             "confidence": None,
+            "rally_end_evidence": None,
         }
     if server_won_point is None:
         return {
@@ -338,15 +385,18 @@ def classify_rally_timeline(
             "status": "unknown",
             "reason": "Point winner is unknown.",
             "confidence": None,
+            "rally_end_evidence": rally_end_evidence(rally, detector_min_confidence),
         }
 
     summary = summarize_interaction_timeline(rally, detector_min_confidence)
+    rally_end = rally_end_evidence(rally, detector_min_confidence)
     if summary["unknown_interactions"]:
         return {
             "outcome": "unknown",
             "status": "unknown",
             "reason": "One or more interactions are ambiguous.",
             "confidence": None,
+            "rally_end_evidence": rally_end,
         }
     player_count = summary["player_interactions"]
     serve_phase_fault = any(
@@ -361,6 +411,7 @@ def classify_rally_timeline(
             "status": "review_required",
             "reason": "A confirmed floor or net interaction overlaps serve play.",
             "confidence": None,
+            "rally_end_evidence": rally_end,
         }
     if player_count >= 3:
         outcome = "neither_ace_nor_service_error"
@@ -379,6 +430,7 @@ def classify_rally_timeline(
         "status": "review_required",
         "reason": reason,
         "confidence": None,
+        "rally_end_evidence": rally_end,
     }
 
 

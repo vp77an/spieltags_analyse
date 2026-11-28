@@ -54,6 +54,7 @@
     <label>Set <input id="rally-set" type="number" min="1" step="1" value="1"></label>
     <label>Rally # <input id="rally-number" type="number" min="0" step="1" value="0"></label>
     <label>Rally <input id="rally" type="text" readonly></label>
+    <button id="next-rally" type="button">Next rally</button>
     <label>Split <select id="split"><option value="unassigned">Unassigned</option><option value="development">Development</option><option value="test">Test</option></select></label>
     <label>Outcome <select id="rally-outcome">
       <option value="">Unknown/not reviewed</option>
@@ -113,9 +114,11 @@
     <code>Space</code> starts/pauses playback;
     <code>Alt+Arrow Left/Right</code> goes to the preceding/next frame;
     <code>Ctrl+S</code> saves annotations;
+    <code>N</code> advances to the next rally;
     Shift+Arrow Left/Right jumps one second backward/forward;
     Shift+Arrow Up/Down doubles/halves replay speed.
     Set and rally numbers generate the rally label automatically; interaction indexes are added in order.
-    Playback shortcuts work while replay is running. Escape cancels a pending chord or interaction mark.</p>
+    Playback shortcuts work while replay is running. Escape cancels a pending chord or interaction mark.
+    Floor, wall and ceiling contacts are recorded as rally-ending evidence; net contacts are not automatically endings.</p>
 </body>
 </html>

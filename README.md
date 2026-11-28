@@ -356,7 +356,14 @@ Keyboard shortcuts:
 - Shift+Arrow Up/Down: double/halve replay speed.
 - Alt+Arrow Left/Right: go to the preceding/next frame.
 - `Ctrl+S`: save annotations.
+- `N`: advance to the next rally label.
 - `Escape`: cancel a pending interaction or chord.
+
+Floor, wall and ceiling interactions are saved with `ends_rally: true` and
+produce rally-ending evidence in the timeline classifier. Player and unknown
+interactions do not end the rally. Net interactions do not end the rally
+automatically because a net touch can occur after the first or second team
+touch and the rally may continue.
 
 The serve interval has no end marker. Its start is the annotated
 setup/toss/pre-serve cue and the separate strike frame ends the serve action.

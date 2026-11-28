@@ -73,6 +73,18 @@ function updateRallyLabelFromControls(updateFrame = false) {
   draw();
   return label;
 }
+function nextRally() {
+  const setNumber = Number($("rally-set").value);
+  const current = Number($("rally-number").value);
+  if (!Number.isInteger(setNumber) || setNumber < 1 ||
+      !Number.isInteger(current) || current < 0) {
+    message("Set and rally numbers must be valid.");
+    return;
+  }
+  $("rally-number").value = current + 1;
+  updateRallyLabelFromControls(true);
+  message(`Moved to rally ${$("rally").value}`);
+}
 function replaySpeed() {
   const value = Number($("playback-speed").value);
   if (!Number.isFinite(value) || value < 0.01 || value > 4) {
@@ -318,7 +330,7 @@ function draw() {
         fillOpacity: "0.35", stroke: color, "stroke-width": "2",
         "vector-effect": "non-scaling-stroke"}));
       const text = element("text", {x: x + 0.01, y: y, fill: "white", "font-size": "0.014"});
-      text.textContent = `${kind}/${interaction.phase}`;
+      text.textContent = `${kind}/${interaction.phase}${interaction.ends_rally ? "/end" : ""}`;
       overlay.append(text);
     }
   }
@@ -520,6 +532,7 @@ $("rally-set").addEventListener("change", () => {
 $("rally-number").addEventListener("change", () => {
   updateRallyLabelFromControls(true);
 });
+$("next-rally").addEventListener("click", nextRally);
 $("rally-outcome").addEventListener("change", () => {
   const rally = ensureRallyAnnotation();
   if (!rally) { message("Enter a rally label first."); return; }
@@ -691,6 +704,7 @@ function saveInteraction(kind) {
     time_seconds: index / data.video.fps,
     type: kind,
     phase: $("interaction-phase").value,
+    ends_rally: ["floor", "wall", "ceiling"].includes(kind),
     position: pendingInteractionPosition,
     evidence: "manual",
     confidence: null,
@@ -762,6 +776,12 @@ window.addEventListener("keydown", event => {
     event.target.isContentEditable === true
   );
   if (editable && keyChord === null) return;
+  if (!event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
+      key.toLowerCase() === "n" && keyChord === null) {
+    event.preventDefault();
+    nextRally();
+    return;
+  }
   if (key === "Escape" && (keyChord || interactionPending || ballMarkPending)) {
     keyChord = null;
     interactionPending = false;

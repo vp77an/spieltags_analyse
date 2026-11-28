@@ -8,6 +8,7 @@ from rally_scouting import (
     dataset_summary,
     merge_scouting_matches,
     new_scouting_match,
+    rally_end_evidence,
     summarize_interaction_timeline,
     validate_scouting_match,
 )
@@ -153,6 +154,41 @@ def test_unknown_and_incomplete_tracking_never_become_outcomes() -> None:
     assert classify_rally_timeline(rally(interactions=[unknown]), True)["outcome"] == "unknown"
     assert classify_rally_timeline(rally(tracking_status="partial"), True)["outcome"] == "unknown"
     assert classify_rally_timeline(rally(serve_status="unverified"), True)["outcome"] == "unknown"
+
+
+def test_floor_wall_and_ceiling_are_rally_end_evidence_but_net_is_not() -> None:
+    for kind in ("floor", "wall", "ceiling"):
+        interaction = {
+            "frame": 20,
+            "time_seconds": 20 / 60,
+            "type": kind,
+            "phase": "rally",
+            "position": [0.5, 0.5],
+            "evidence": "manual",
+            "confidence": None,
+            "ends_rally": True,
+            "note": "",
+        }
+        evidence = rally_end_evidence(rally(interactions=[interaction]))
+        assert evidence is not None
+        assert evidence["frame"] == 20
+        assert evidence["type"] == kind
+        result = classify_rally_timeline(rally(interactions=[interaction]), True)
+        assert result["rally_end_evidence"]["type"] == kind
+
+    net = {
+        "frame": 20,
+        "time_seconds": 20 / 60,
+        "type": "net",
+        "phase": "rally",
+        "position": [0.5, 0.5],
+        "evidence": "manual",
+        "confidence": None,
+        "ends_rally": False,
+        "note": "",
+    }
+    assert rally_end_evidence(rally(interactions=[net])) is None
+    assert classify_rally_timeline(rally(interactions=[net]), True)["rally_end_evidence"] is None
 
 
 def test_confirmed_serve_net_or_floor_hint_is_service_error() -> None:

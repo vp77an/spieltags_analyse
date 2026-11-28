@@ -264,6 +264,8 @@ def validate_rally_annotations(data: Any, identity: dict[str, Any]) -> None:
             position = interaction.get("position")
             if position is not None and not _coordinates(position, 2):
                 raise ValueError(f"Invalid rally interaction position: {rally_label}")
+            if "ends_rally" in interaction and not isinstance(interaction["ends_rally"], bool):
+                raise ValueError(f"Invalid rally interaction end flag: {rally_label}")
             if not isinstance(interaction.get("note", ""), str):
                 raise ValueError(f"Invalid rally interaction note: {rally_label}")
 

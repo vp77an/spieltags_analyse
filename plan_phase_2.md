@@ -306,6 +306,8 @@ would be useful. Keep some complete matches untouched as holdouts.
 - 2026-11-28: Fixed native replay layout and range-request disconnect handling
   so the image remains visible and paused/seeked browser requests do not create
   server traceback noise.
+- 2026-11-28: Manual floor, wall and ceiling interactions include
+  rally-ending evidence; net interactions remain non-ending cues by default.
 - 2026-11-28: Playback state is now guarded against key-repeat and stale play
   operations; Space works from the page even while a control is focused, seek
   jumps use direct frame-index/native-video state, and `Ctrl+S` saves explicitly.
