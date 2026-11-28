@@ -807,6 +807,12 @@ window.addEventListener("keydown", event => {
     if (kinds[key.toLowerCase()]) {
       event.preventDefault();
       saveInteraction(kinds[key.toLowerCase()]);
+    } else {
+      event.preventDefault();
+      keyChord = null;
+      interactionPending = false;
+      pendingInteractionPosition = null;
+      message("Interaction cancelled; press I and then p/n/f/w/c/u.");
     }
     return;
   }
@@ -823,6 +829,10 @@ window.addEventListener("keydown", event => {
       event.preventDefault();
       keyChord = null;
       markServeOutcome("neither_ace_nor_service_error");
+    } else {
+      event.preventDefault();
+      keyChord = null;
+      message("Serve outcome cancelled; press S and then a/m/n.");
     }
     return;
   }
@@ -836,7 +846,7 @@ window.addEventListener("keydown", event => {
   } else if (key === "s") {
     event.preventDefault();
     markServeStrike();
-  } else if (key === "I") {
+  } else if (key.toLowerCase() === "i") {
     event.preventDefault();
     wasPlayingBeforeInteraction = playing;
     pausePlayback(false);
@@ -882,6 +892,8 @@ $("save").addEventListener("click", async () => {
   if (pending || draft.length) { message("Finish or cancel the current marking before saving."); return; }
   const savedRevision = revision;
   $("save").disabled = true;
+  $("save").setAttribute("aria-busy", "true");
+  $("save").textContent = "Saving...";
   try {
     const response = await fetch("save", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({revision: serverRevision, data})});
@@ -889,8 +901,13 @@ $("save").addEventListener("click", async () => {
     serverRevision = (await response.json()).revision;
     if (revision === savedRevision) dirty = false;
     message(dirty ? "Saved earlier changes; newer changes remain unsaved." : "Annotations saved.");
+    $("save").textContent = dirty ? "Save annotations" : "Saved";
   } catch (error) { message(`Save failed: ${error.message}`); }
-  finally { $("save").disabled = false; }
+  finally {
+    $("save").disabled = false;
+    $("save").removeAttribute("aria-busy");
+    if (!$("save").textContent.includes("Saved")) $("save").textContent = "Save annotations";
+  }
 });
 window.addEventListener("beforeunload", event => {
   pausePlayback(false);

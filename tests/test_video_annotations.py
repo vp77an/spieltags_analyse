@@ -446,6 +446,9 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "event.altKey" in script
         assert "event.ctrlKey" in script
         assert 'key.toLowerCase() === "s"' in script
+        assert 'key.toLowerCase() === "i"' in script
+        assert "Interaction cancelled" in script
+        assert '"Saving..."' in script
         assert "playbackOperationId" in script
         assert "waitForNativeVideoReady" in script
         assert "customSlowPlayback" in script
