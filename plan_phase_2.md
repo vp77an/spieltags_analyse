@@ -298,7 +298,7 @@ would be useful. Keep some complete matches untouched as holdouts.
   as fixed-size approximate boxes until true box annotations are available.
 - 2026-11-28: Playback shortcuts were refined: Shift+Arrow Left/Right jumps
   one second and Shift+Arrow Up/Down changes replay speed; Space toggles
-  resume/pause.
+  resume/pause. Alt+Arrow Left/Right moves one frame and Ctrl+S saves.
 - 2026-11-28: Fixed native replay layout and range-request disconnect handling
   so the image remains visible and paused/seeked browser requests do not create
   server traceback noise.

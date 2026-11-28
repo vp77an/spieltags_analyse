@@ -354,6 +354,8 @@ Keyboard shortcuts:
 - `Space`: start/pause replay.
 - Shift+Arrow Left/Right: jump backward/forward by one second.
 - Shift+Arrow Up/Down: double/halve replay speed.
+- Alt+Arrow Left/Right: go to the preceding/next frame.
+- `Ctrl+S`: save annotations.
 - `Escape`: cancel a pending interaction or chord.
 
 The serve interval has no end marker. Its start is the annotated

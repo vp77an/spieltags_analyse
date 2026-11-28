@@ -434,6 +434,12 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "ArrowLeft" in script
         assert "ArrowRight" in script
         assert "jumpBySeconds" in script
+        assert "stepByFrame" in script
+        assert 'event.altKey' in script
+        assert 'event.ctrlKey' in script
+        assert "event.altKey" in script
+        assert "event.ctrlKey" in script
+        assert 'key.toLowerCase() === "s"' in script
         assert 'key === " " || key === "Spacebar"' in script
         assert "startBallMark" in script
         assert '$("video").style.display = "block"' in script

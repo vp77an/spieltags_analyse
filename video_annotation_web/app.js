@@ -6,7 +6,7 @@ let playing = false, playbackTimer = null, playbackAnimationFrame = null, native
 let scoreProgression = null, keyChord = null, interactionPending = false;
 let pendingInteractionPosition = null, wasPlayingBeforeInteraction = false;
 let ballMarkPending = false, wasPlayingBeforeBall = false;
-let imageUrl = null;
+let imageUrl = null, seekInProgress = false;
 const svgNS = "http://www.w3.org/2000/svg";
 
 function message(text) { $("status").textContent = text; }
@@ -528,19 +528,41 @@ function setReplaySpeed(speed) {
   message(`Replay speed ${bounded}×`);
 }
 async function jumpBySeconds(seconds) {
+  if (seekInProgress) return;
+  seekInProgress = true;
   const wasPlaying = playing;
-  pausePlayback(false);
-  const target = Math.max(
-    0,
-    Math.min(
-      data.video.frame_count - 1,
-      Math.round(index + seconds * data.video.fps)
-    )
-  );
-  const loaded = await showFrame(target);
-  if (loaded) {
-    message(`Jumped ${seconds > 0 ? "+" : ""}${seconds.toFixed(1)} seconds`);
-    if (wasPlaying) await startPlayback();
+  try {
+    pausePlayback(false);
+    const target = Math.max(
+      0,
+      Math.min(
+        data.video.frame_count - 1,
+        Math.round(index + seconds * data.video.fps)
+      )
+    );
+    const loaded = await showFrame(target);
+    if (loaded) {
+      message(`Jumped ${seconds > 0 ? "+" : ""}${seconds.toFixed(1)} seconds`);
+      if (wasPlaying) await startPlayback();
+    }
+  } finally {
+    seekInProgress = false;
+  }
+}
+async function stepByFrame(delta) {
+  if (seekInProgress) return;
+  seekInProgress = true;
+  const wasPlaying = playing;
+  try {
+    pausePlayback(false);
+    const target = Math.max(
+      0,
+      Math.min(data.video.frame_count - 1, index + delta)
+    );
+    const loaded = await showFrame(target);
+    if (loaded && wasPlaying) await startPlayback();
+  } finally {
+    seekInProgress = false;
   }
 }
 function startBallMark() {
@@ -592,6 +614,25 @@ function saveInteraction(kind) {
 }
 window.addEventListener("keydown", event => {
   const key = event.key;
+  if (event.repeat && (event.shiftKey || event.altKey)) {
+    event.preventDefault();
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "s") {
+    event.preventDefault();
+    $("save").click();
+    return;
+  }
+  if (event.altKey && key === "ArrowLeft") {
+    event.preventDefault();
+    stepByFrame(-1);
+    return;
+  }
+  if (event.altKey && key === "ArrowRight") {
+    event.preventDefault();
+    stepByFrame(1);
+    return;
+  }
   if (event.shiftKey) {
     if (key === "ArrowLeft") {
       event.preventDefault();
