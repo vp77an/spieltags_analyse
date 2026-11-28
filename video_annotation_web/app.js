@@ -49,6 +49,61 @@ function syncRallyControls() {
   $("tracking-status").value = rally ? rally.tracking_status || "unknown" : "unknown";
   if (rally) $("split").value = rally.split || "unassigned";
 }
+function rallyLabelForFrame(frame) {
+  const explicit = [];
+  for (const [label, rally] of Object.entries(data.rally_annotations || {})) {
+    if (rally && Number.isInteger(rally.start_frame) &&
+        rally.start_frame >= 0) {
+      explicit.push({frame: rally.start_frame, label});
+    }
+  }
+  explicit.sort((a, b) => a.frame - b.frame);
+
+  let latest = null;
+  for (const boundary of explicit) {
+    if (boundary.frame <= frame) latest = boundary;
+    else break;
+  }
+  if (latest) {
+    const laterCsvStarts = (scoreProgression?.rally_windows || [])
+      .map(window => window.start_frame)
+      .filter(start => Number.isInteger(start) && start > latest.frame);
+    const nextCsvStart = laterCsvStarts.length
+      ? Math.min(...laterCsvStarts)
+      : null;
+    if (nextCsvStart === null || frame < nextCsvStart) return latest.label;
+  }
+
+  for (const window of scoreProgression?.rally_windows || []) {
+    if (Number.isInteger(window.start_frame) &&
+        Number.isInteger(window.end_frame) &&
+        window.start_frame <= frame && frame <= window.end_frame) {
+      return window.label;
+    }
+  }
+
+  const frameLabel = data.frames[String(frame)];
+  if (frameLabel && typeof frameLabel.rally === "string" && frameLabel.rally.trim()) {
+    return frameLabel.rally;
+  }
+  return null;
+}
+function applyRallyAssignmentForFrame(frame) {
+  const label = rallyLabelForFrame(frame);
+  if (!label) return null;
+  $("rally").value = label;
+  ensureRallyAnnotation(label);
+  syncRallyControls();
+  const frameLabel = data.frames[String(frame)];
+  if (frameLabel) {
+    if (frameLabel.rally !== label) {
+      frameLabel.rally = label;
+      changed(`Frame ${frame}: rally normalized to ${label}`);
+    }
+    $("split").value = frameLabel.split;
+  }
+  return label;
+}
 function rallyLabelFromControls() {
   const setNumber = Number($("rally-set").value);
   const rallyNumber = Number($("rally-number").value);
@@ -57,7 +112,8 @@ function rallyLabelFromControls() {
   return `${setNumber}-${String(rallyNumber).padStart(2, "0")}`;
 }
 function updateRallyLabelFromControls(updateFrame = false) {
-  const label = rallyLabelFromControls();
+  const derived = !updateFrame ? rallyLabelForFrame(index) : null;
+  const label = derived || rallyLabelFromControls();
   $("rally").value = label;
   if (updateFrame) {
     const frameLabel = data.frames[String(index)];
@@ -69,6 +125,7 @@ function updateRallyLabelFromControls(updateFrame = false) {
   const rally = ensureRallyAnnotation(label);
   if (rally) {
     rally.set_number = Number($("rally-set").value);
+    if (updateFrame) rally.start_frame = index;
   }
   syncRallyControls();
   draw();
@@ -125,15 +182,7 @@ function updateFrameFromVideo() {
     draft = [];
     $("frame").value = index;
     $("time").value = (index / data.video.fps).toFixed(3);
-    const label = data.frames[String(index)];
-    if (label) {
-      $("rally").value = label.rally;
-      $("split").value = label.split;
-      ensureRallyAnnotation(label.rally);
-    } else {
-      updateRallyLabelFromControls(false);
-    }
-    syncRallyControls();
+    applyRallyAssignmentForFrame(index);
     draw();
   }
 }
@@ -381,14 +430,7 @@ async function showFrame(next) {
     $("frame").value = index;
     $("time").value = (index / data.video.fps).toFixed(3);
     const label = data.frames[String(index)];
-    if (label) {
-      $("rally").value = label.rally;
-      $("split").value = label.split;
-      ensureRallyAnnotation(label.rally);
-    } else {
-      updateRallyLabelFromControls(false);
-    }
-    syncRallyControls();
+    applyRallyAssignmentForFrame(index);
     draw();
     message(`Frame ${index}: ${label ? label.visibility : "unlabeled"}${dirty ? " — unsaved changes" : ""}`);
     return true;
@@ -645,15 +687,7 @@ function setCurrentFrame(target, seekNativeVideo = true) {
   draft = [];
   $("frame").value = index;
   $("time").value = (index / data.video.fps).toFixed(3);
-  const label = data.frames[String(index)];
-  if (label) {
-    $("rally").value = label.rally;
-    $("split").value = label.split;
-    ensureRallyAnnotation(label.rally);
-  } else {
-    updateRallyLabelFromControls(false);
-  }
-  syncRallyControls();
+  applyRallyAssignmentForFrame(index);
   draw();
   if (seekNativeVideo && nativeActive) {
     const video = $("video");

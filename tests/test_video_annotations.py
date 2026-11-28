@@ -20,7 +20,7 @@ from experiment_ball_track import automatic_seed, track
 from export_ball_dataset import export_ball_dataset
 from video_annotations import (
     ball_region, load_annotations, new_annotations, read_frame, region_distance, save_annotations,
-    validate_rally_annotations, video_identity
+    normalize_rally_assignments, validate_rally_annotations, video_identity
 )
 from video_annotator import make_handler, score_progression_state
 
@@ -84,6 +84,53 @@ def test_score_progression_serving_team_mapping(tmp_path: Path) -> None:
         "2-00": "Team B",
         "2-01": "Team B",
     }
+
+
+def test_score_progression_rally_windows(tmp_path: Path) -> None:
+    csv_path = tmp_path / "score-windows.csv"
+    fields = [
+        "event_type", "serving_team", "team_a", "team_a_sets", "team_a_points",
+        "team_b", "team_b_sets", "team_b_points", "timestamp",
+        "start_timestamp", "end_timestamp",
+    ]
+    rows = [
+        dict(zip(fields, [
+            "rally", "Team A", "Team A", "0", "1", "Team B", "0", "0",
+            "00:00:03.000", "00:00:01.000", "00:00:03.000",
+        ], strict=True)),
+        dict(zip(fields, [
+            "rally", "Team B", "Team A", "0", "1", "Team B", "0", "1",
+            "00:00:05.000", "00:00:03.000", "00:00:05.000",
+        ], strict=True)),
+    ]
+    import csv
+    with csv_path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    state = score_progression_state(csv_path, fps=10, frame_count=100)
+    assert state["rally_count"] == 2
+    assert state["rally_windows"] == [
+        {
+            "label": "1-00",
+            "set_number": 1,
+            "rally_number": 0,
+            "start_seconds": 1.0,
+            "end_seconds": 3.0,
+            "start_frame": 10,
+            "end_frame": 30,
+        },
+        {
+            "label": "1-01",
+            "set_number": 1,
+            "rally_number": 1,
+            "start_seconds": 3.0,
+            "end_seconds": 5.0,
+            "start_frame": 30,
+            "end_frame": 50,
+        },
+    ]
 
 
 def test_visible_ball_point_roundtrip_and_region(
@@ -169,6 +216,187 @@ def test_rally_annotations_roundtrip_and_validation(video: Path, tmp_path: Path)
     invalid["rally_annotations"]["1-01"]["interactions"][0]["ends_rally"] = "yes"
     with pytest.raises(ValueError, match="Invalid rally interaction end flag"):
         validate_rally_annotations(invalid["rally_annotations"], identity)
+
+
+def test_normalize_rally_assignments_uses_csv_windows_and_merges_stale_rally_labels(
+    video: Path,
+) -> None:
+    identity = video_identity(video)
+    identity = {**identity, "fps": 10.0, "frame_count": 100}
+    data = new_annotations(identity)
+    data["frames"] = {
+        "12": {
+            "visibility": "visible",
+            "box": [0.4, 0.4, 0.6, 0.6],
+            "rally": "1-04",
+            "split": "development",
+        },
+        "35": {
+            "visibility": "visible",
+            "box": None,
+            "point": [0.5, 0.5],
+            "rally": "1-07",
+            "split": "development",
+        },
+        "55": {
+            "visibility": "visible",
+            "box": [0.3, 0.3, 0.7, 0.7],
+            "rally": "1-02",
+            "split": "development",
+        },
+    }
+    data["rally_annotations"] = {
+        "1-00": {
+            "set_number": 1,
+            "serving_team": "Team A",
+            "start_frame": None,
+            "split": "development",
+            "outcome": "",
+            "tracking_status": "unknown",
+            "serve": {
+                "status": "confirmed",
+                "interval_start_frame": 10,
+                "strike_frame": 12,
+                "position": [0.5, 0.5],
+                "confidence": None,
+            },
+            "interactions": [],
+        },
+        "1-01": {
+            "set_number": 1,
+            "serving_team": "Team B",
+            "start_frame": None,
+            "split": "development",
+            "outcome": "",
+            "tracking_status": "unknown",
+            "serve": {
+                "status": "unknown",
+                "interval_start_frame": None,
+                "strike_frame": None,
+                "position": None,
+                "confidence": None,
+            },
+            "interactions": [{
+                "index": 1,
+                "frame": 35,
+                "time_seconds": 3.5,
+                "type": "player",
+                "phase": "rally",
+                "ends_rally": False,
+                "position": [0.5, 0.5],
+                "evidence": "manual",
+                "confidence": None,
+                "note": "",
+            }],
+        },
+        "1-04": {
+            "set_number": 1,
+            "serving_team": "Team A",
+            "start_frame": None,
+            "split": "development",
+            "outcome": "neither_ace_nor_service_error",
+            "tracking_status": "unknown",
+            "serve": {
+                "status": "unknown",
+                "interval_start_frame": None,
+                "strike_frame": None,
+                "position": None,
+                "confidence": None,
+            },
+            "interactions": [{
+                "index": 1,
+                "frame": 12,
+                "time_seconds": 1.2,
+                "type": "floor",
+                "phase": "rally",
+                "ends_rally": True,
+                "position": [0.5, 0.5],
+                "evidence": "manual",
+                "confidence": None,
+                "note": "",
+            }],
+        },
+    }
+    windows = [
+        {"label": "1-00", "start_frame": 10, "end_frame": 30},
+        {"label": "1-01", "start_frame": 30, "end_frame": 50},
+        {"label": "1-02", "start_frame": 50, "end_frame": 70},
+    ]
+
+    normalized = normalize_rally_assignments(
+        data,
+        identity,
+        windows,
+        {"1-00": "Team A", "1-01": "Team B", "1-02": "Team C"},
+    )
+
+    assert normalized["frames"]["12"]["rally"] == "1-00"
+    assert normalized["frames"]["35"]["rally"] == "1-01"
+    assert normalized["frames"]["55"]["rally"] == "1-02"
+    assert set(normalized["rally_annotations"]) == {"1-00", "1-01", "1-02"}
+    assert normalized["rally_annotations"]["1-00"]["outcome"] == "neither_ace_nor_service_error"
+    assert normalized["rally_annotations"]["1-00"]["serve"]["strike_frame"] == 12
+    assert {
+        (item["frame"], item["type"])
+        for item in normalized["rally_annotations"]["1-00"]["interactions"]
+    } >= {(12, "floor")}
+
+
+def test_normalize_rally_assignments_honors_explicit_start_frame(
+    video: Path,
+) -> None:
+    identity = {**video_identity(video), "fps": 10.0, "frame_count": 100}
+    data = new_annotations(identity)
+    data["frames"] = {
+        "5": {
+            "visibility": "visible",
+            "box": [0.4, 0.4, 0.6, 0.6],
+            "rally": "1-07",
+            "split": "development",
+        },
+        "12": {
+            "visibility": "visible",
+            "box": [0.4, 0.4, 0.6, 0.6],
+            "rally": "1-01",
+            "split": "development",
+        },
+        "22": {
+            "visibility": "visible",
+            "box": [0.4, 0.4, 0.6, 0.6],
+            "rally": "1-02",
+            "split": "development",
+        },
+    }
+    data["rally_annotations"] = {
+        "1-01": {
+            "set_number": 1,
+            "serving_team": "Team A",
+            "start_frame": 5,
+            "split": "development",
+            "outcome": "",
+            "tracking_status": "unknown",
+            "serve": {
+                "status": "unknown",
+                "interval_start_frame": None,
+                "strike_frame": None,
+                "position": None,
+                "confidence": None,
+            },
+            "interactions": [],
+        },
+    }
+    windows = [
+        {"label": "1-00", "start_frame": 0, "end_frame": 10},
+        {"label": "1-01", "start_frame": 10, "end_frame": 20},
+        {"label": "1-02", "start_frame": 20, "end_frame": 30},
+    ]
+
+    normalized = normalize_rally_assignments(data, identity, windows, {})
+
+    assert normalized["frames"]["5"]["rally"] == "1-01"
+    assert normalized["frames"]["12"]["rally"] == "1-01"
+    assert normalized["frames"]["22"]["rally"] == "1-02"
+    assert normalized["rally_annotations"]["1-01"]["start_frame"] == 5
 
 
 def test_ball_point_exports_as_approximate_yolo_box(
@@ -459,6 +687,9 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "startBallMark" in script
         assert "nextRally" in script
         assert "ends_rally" in script
+        assert "rallyLabelForFrame" in script
+        assert "applyRallyAssignmentForFrame" in script
+        assert "rally_windows" in script
         assert '$("video").style.display = "block"' in script
         with urllib.request.urlopen(base + "index.html") as response:
             page = response.read().decode("utf-8")

@@ -11,7 +11,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from typing import Any
 
-from video_annotations import load_annotations, read_frame, save_annotations, video_identity
+from video_annotations import (
+    load_annotations,
+    normalize_rally_assignments,
+    read_frame,
+    save_annotations,
+    video_identity,
+)
 
 
 ROOT = Path(__file__).with_name("video_annotation_web")
@@ -22,14 +28,39 @@ def file_contents(path: Path) -> bytes | None:
     return path.read_bytes() if path.exists() else None
 
 
-def score_progression_state(path: Path | None) -> dict[str, Any]:
+def parse_clock_seconds(value: str) -> float | None:
+    value = value.strip()
+    if not value:
+        return None
+    parts = value.split(":")
+    if len(parts) not in (2, 3):
+        return None
+    try:
+        if len(parts) == 2:
+            hours = 0
+            minutes, seconds = int(parts[0]), float(parts[1])
+        else:
+            hours, minutes, seconds = int(parts[0]), int(parts[1]), float(parts[2])
+        if minutes not in range(60) or seconds < 0 or seconds >= 60:
+            return None
+        return hours * 3600 + minutes * 60 + seconds
+    except (TypeError, ValueError):
+        return None
+
+
+def score_progression_state(
+    path: Path | None,
+    fps: float | None = None,
+    frame_count: int | None = None,
+) -> dict[str, Any]:
     if path is None or not path.is_file():
-        return {"rally_serving_teams": {}, "rally_count": 0}
+        return {"rally_serving_teams": {}, "rally_count": 0, "rally_windows": []}
     required = {
         "event_type", "serving_team", "team_a_sets", "team_b_sets",
         "team_a_points", "team_b_points"
     }
     mapping: dict[str, str] = {}
+    windows: list[dict[str, Any]] = []
     set_rally_counts: dict[int, int] = {}
     previous_sets = (0, 0)
     previous_points = (0, 0)
@@ -59,9 +90,40 @@ def score_progression_state(path: Path | None) -> dict[str, Any]:
             team = row["serving_team"].strip()
             if team:
                 mapping[label] = team
+            start_seconds = parse_clock_seconds(row.get("start_timestamp", ""))
+            end_seconds = parse_clock_seconds(row.get("end_timestamp", ""))
+            if (
+                start_seconds is not None
+                and end_seconds is not None
+                and end_seconds >= start_seconds
+            ):
+                window: dict[str, Any] = {
+                    "label": label,
+                    "set_number": set_number,
+                    "rally_number": set_rally,
+                    "start_seconds": start_seconds,
+                    "end_seconds": end_seconds,
+                    "start_frame": None,
+                    "end_frame": None,
+                }
+                if (
+                    isinstance(fps, (int, float))
+                    and fps > 0
+                    and isinstance(frame_count, int)
+                    and frame_count > 0
+                ):
+                    start_frame = max(0, min(frame_count - 1, round(start_seconds * fps)))
+                    end_frame = max(start_frame, min(frame_count - 1, round(end_seconds * fps)))
+                    window["start_frame"] = start_frame
+                    window["end_frame"] = end_frame
+                windows.append(window)
             previous_sets = set_counts
             previous_points = points
-    return {"rally_serving_teams": mapping, "rally_count": len(mapping)}
+    return {
+        "rally_serving_teams": mapping,
+        "rally_count": len(mapping),
+        "rally_windows": windows,
+    }
 
 
 def make_handler(video: Path, destination: Path, start_frame: int,
@@ -69,10 +131,23 @@ def make_handler(video: Path, destination: Path, start_frame: int,
     import cv2
 
     identity = video_identity(video)
-    score_state = score_progression_state(score_progression)
+    score_state = score_progression_state(
+        score_progression,
+        fps=identity["fps"],
+        frame_count=identity["frame_count"],
+    )
     if video.resolve() == destination.resolve():
         raise ValueError("The annotation file cannot overwrite the video.")
     data = load_annotations(destination, identity)
+    normalized = normalize_rally_assignments(
+        data,
+        identity,
+        score_state["rally_windows"],
+        score_state["rally_serving_teams"],
+    )
+    if normalized != data:
+        save_annotations(destination, normalized, identity)
+        data = normalized
     original = file_contents(destination)
     token = secrets.token_urlsafe(32)
     revision = 0

@@ -312,3 +312,8 @@ would be useful. Keep some complete matches untouched as holdouts.
 - 2026-11-28: Playback state is now guarded against key-repeat and stale play
   operations; Space works from the page even while a control is focused, seek
   jumps use direct frame-index/native-video state, and `Ctrl+S` saves explicitly.
+- 2026-11-28: Rally assignment is CSV-first. The annotator derives frame and
+  interaction rally labels from scoreboard rally windows, merges stale JSON
+  labels, and treats `N`/Next rally or set/rally-number changes as explicit
+  `start_frame` boundaries. The live test annotation file was normalized by the
+  same code path.

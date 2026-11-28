@@ -339,7 +339,12 @@ and **Pause** with a replay-speed field from 0.01× to 4×. Manual seek and fram
 stepping pause playback. Playback uses native MP4 range streaming rather than
 fetching a JPEG for every frame, so replay speed should track the selected
 multiplier instead of server frame/JPEG decoding. Set and rally numbers generate
-the rally label automatically. The serving team is filled from
+the rally label automatically. The scoreboard CSV defines the ordered
+set/rally labels and approximate rally start/end windows. It is therefore the
+default source of the rally label for navigation and for existing frame labels.
+An explicit rally boundary from `N`/**Next rally** or a set/rally-number change
+overrides the CSV window for that boundary until the next CSV rally start.
+The serving team is filled from
 `analysis/score_progression.csv` when that file is available; use
 `--score-progression` for another CSV. Use zoom plus scroll to mark tiny balls.
 
@@ -356,7 +361,7 @@ Keyboard shortcuts:
 - Shift+Arrow Up/Down: double/halve replay speed.
 - Alt+Arrow Left/Right: go to the preceding/next frame.
 - `Ctrl+S`: save annotations.
-- `N`: advance to the next rally label.
+- `N`: advance to the next rally label and mark the current frame as its explicit start.
 - `Escape`: cancel a pending interaction or chord.
 
 Floor, wall, ceiling and unknown interactions are saved with `ends_rally: true`
@@ -402,10 +407,15 @@ reference; displayed seconds use nominal frame rate and may be inaccurate for
 variable-frame-rate videos. On such videos, verify the frame visually.
 Annotations describe one ball per frame; `occluded` means its position is
 unknown and `absent` means it is not visible in the frame. Unlabeled frames
-are not negative examples. Mark all related frames from the same rally with
-the same rally label and split; the tool does not infer a rally from the CSV.
-The rally and split fields carry forward to unlabeled frames for convenience;
-change them when moving to another rally.
+are not negative examples. The annotator derives the active rally label from
+the CSV window or an explicit `start_frame`; do not create a new rally label
+for every accidental visit to a later frame. Mark all related frames from the
+same rally with the same rally label and split. Changing the set/rally number
+or pressing `N`/Next rally at a rally boundary records that boundary explicitly.
+When the server starts, it normalizes existing frame labels, serve marks and
+interactions so stale labels such as `1-04` do not scatter one CSV rally across
+multiple JSON rally records. The migration is persisted on an explicit save
+and is idempotent on restart.
 
 After annotating representative development and held-out test rallies, run a
 deliberately simple color-candidate baseline:
