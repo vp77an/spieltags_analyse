@@ -359,8 +359,8 @@ Keyboard shortcuts:
 - `N`: advance to the next rally label.
 - `Escape`: cancel a pending interaction or chord.
 
-Floor, wall and ceiling interactions are saved with `ends_rally: true` and
-produce rally-ending evidence in the timeline classifier. Player and unknown
+Floor, wall, ceiling and unknown interactions are saved with `ends_rally: true`
+and produce rally-ending evidence in the timeline classifier. Player
 interactions do not end the rally. Net interactions do not end the rally
 automatically because a net touch can occur after the first or second team
 touch and the rally may continue.

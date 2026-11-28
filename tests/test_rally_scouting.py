@@ -190,6 +190,21 @@ def test_floor_wall_and_ceiling_are_rally_end_evidence_but_net_is_not() -> None:
     assert rally_end_evidence(rally(interactions=[net])) is None
     assert classify_rally_timeline(rally(interactions=[net]), True)["rally_end_evidence"] is None
 
+    unknown = {
+        "frame": 20,
+        "time_seconds": 20 / 60,
+        "type": "unknown",
+        "phase": "rally",
+        "position": [0.5, 0.5],
+        "evidence": "manual",
+        "confidence": None,
+        "ends_rally": True,
+        "note": "Net post or bench",
+    }
+    evidence = rally_end_evidence(rally(interactions=[unknown]))
+    assert evidence is not None
+    assert evidence["type"] == "unknown"
+
 
 def test_confirmed_serve_net_or_floor_hint_is_service_error() -> None:
     interaction = {

@@ -25,6 +25,7 @@ function ensureRallyAnnotation(label = $("rally").value.trim()) {
       serving_team: scoreProgression && scoreProgression.rally_serving_teams
         ? scoreProgression.rally_serving_teams[label] || ""
         : "",
+      start_frame: null,
       split: $("split").value,
       outcome: "",
       tracking_status: "unknown",
@@ -83,7 +84,12 @@ function nextRally() {
   }
   $("rally-number").value = current + 1;
   updateRallyLabelFromControls(true);
-  message(`Moved to rally ${$("rally").value}`);
+  const rally = ensureRallyAnnotation($("rally").value);
+  if (rally) {
+    rally.start_frame = index;
+  }
+  draw();
+  changed(`Moved to rally ${$("rally").value}; start frame marked at ${index}`);
 }
 function replaySpeed() {
   const value = Number($("playback-speed").value);
@@ -469,6 +475,7 @@ $("overlay").addEventListener("click", event => {
       position: [x, y],
       evidence: "manual",
       confidence: null,
+      ends_rally: ["floor", "wall", "ceiling", "unknown"].includes(kind),
       note: ""
     });
     draw();
@@ -704,7 +711,7 @@ function saveInteraction(kind) {
     time_seconds: index / data.video.fps,
     type: kind,
     phase: $("interaction-phase").value,
-    ends_rally: ["floor", "wall", "ceiling"].includes(kind),
+    ends_rally: ["floor", "wall", "ceiling", "unknown"].includes(kind),
     position: pendingInteractionPosition,
     evidence: "manual",
     confidence: null,
