@@ -1,4 +1,5 @@
 import json
+import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -657,6 +658,14 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
             assert json.load(response)["data"]["video"] == identity
         with urllib.request.urlopen(base + "app.js") as response:
             script = response.read().decode("utf-8")
+        app_path = Path(__file__).resolve().parents[1] / "video_annotation_web" / "app.js"
+        syntax = subprocess.run(
+            ["node", "--check", str(app_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert syntax.returncode == 0, syntax.stderr
         assert "interaction_" in script
         assert "rally_annotations" in script
         assert "startPlayback" in script
@@ -697,6 +706,7 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert "localStorage" in script
         assert "async function saveAnnotations" in script
         assert "flushed to disk" in script
+        assert "allow_external_edit" in script
         assert "validLandmarks" in script
         assert script.index('mode === "ball_point"') < script.index('mode !== "ball"')
         assert '$("save").disabled = true' not in script
@@ -736,8 +746,12 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         with urllib.request.urlopen(head_request) as response:
             assert response.status == 200
             assert int(response.headers["Content-Length"]) > 0
-        def save(origin_header: str, revision: int):
-            body = json.dumps({"revision": revision, "data": new_annotations(identity)}).encode()
+        def save(origin_header: str, revision: int, allow_external_edit: bool = False):
+            body = json.dumps({
+                "revision": revision,
+                "allow_external_edit": allow_external_edit,
+                "data": new_annotations(identity),
+            }).encode()
             request = urllib.request.Request(
                 base + "save", data=body, method="POST",
                 headers={"Content-Type": "application/json", "Origin": origin_header}
@@ -771,6 +785,12 @@ def test_local_server_requires_origin_and_detects_external_edit(video: Path, tmp
         assert conflict_payload["revision"] == 2
         assert conflict_payload["external_edit"] is True
         assert destination.read_text(encoding="utf-8") == "external edit"
+        with save(origin, 2, allow_external_edit=True) as recovered:
+            recovered_payload = json.load(recovered)
+            assert recovered.status == 200
+            assert recovered_payload["revision"] == 3
+            assert recovered_payload["flushed"] is True
+        assert json.loads(destination.read_text(encoding="utf-8"))["rally_annotations"] == {}
     finally:
         server.shutdown()
         thread.join()

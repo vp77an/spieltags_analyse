@@ -978,11 +978,15 @@ $("go-time").addEventListener("click", () => {
 $("play").addEventListener("click", startPlayback);
 $("pause").addEventListener("click", () => pausePlayback(true));
 $("zoom").addEventListener("change", () => { $("image-wrap").style.width = `${100 * Number($("zoom").value)}%`; });
-async function postAnnotationSave(revisionToSend) {
+async function postAnnotationSave(revisionToSend, allowExternalEdit = false) {
   return fetch("save", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({revision: revisionToSend, data}),
+    body: JSON.stringify({
+      revision: revisionToSend,
+      allow_external_edit: allowExternalEdit,
+      data,
+    }),
   });
 }
 async function readSaveResponse(response) {
@@ -1004,6 +1008,7 @@ async function saveAnnotations() {
   saveInProgress = true;
   saveQueued = false;
   const savedRevision = revision;
+  let externalCopySaved = false;
   $("save").setAttribute("aria-busy", "true");
   $("save").textContent = "Saving...";
   try {
@@ -1014,9 +1019,16 @@ async function saveAnnotations() {
         serverRevision = conflict.revision;
         response = await postAnnotationSave(serverRevision);
       } else {
-        throw new Error(
-          typeof conflict === "object" ? (conflict.error || "Save conflict.") : String(conflict || "Save conflict.")
-        );
+        if (conflict && conflict.external_edit === true) {
+          serverRevision = conflict.revision;
+          externalCopySaved = true;
+          message("Annotation file changed externally; saving the browser copy.");
+          response = await postAnnotationSave(serverRevision, true);
+        } else {
+          throw new Error(
+            typeof conflict === "object" ? (conflict.error || "Save conflict.") : String(conflict || "Save conflict.")
+          );
+        }
       }
     }
     if (!response.ok) {
@@ -1035,7 +1047,9 @@ async function saveAnnotations() {
     if (!dirty) clearUnsavedBackup();
     message(dirty
       ? "Saved earlier changes and flushed them to disk; newer changes remain unsaved."
-      : (result.flushed ? "Annotations saved and flushed to disk." : "Annotations saved."));
+      : (externalCopySaved
+          ? "Browser copy saved and flushed to disk."
+          : (result.flushed ? "Annotations saved and flushed to disk." : "Annotations saved")));
     $("save").textContent = dirty ? "Save annotations" : "Saved";
   } catch (error) {
     dirty = true;

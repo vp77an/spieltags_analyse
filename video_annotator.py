@@ -305,7 +305,10 @@ def make_handler(video: Path, destination: Path, start_frame: int,
                 candidate = request.get("data")
                 if not isinstance(candidate, dict):
                     raise ValueError("Annotation document must be an object.")
-                if file_contents(destination) != original:
+                allow_external_edit = request.get("allow_external_edit", False)
+                if not isinstance(allow_external_edit, bool):
+                    raise ValueError("allow_external_edit must be a boolean.")
+                if file_contents(destination) != original and not allow_external_edit:
                     self._send(
                         409,
                         json.dumps({
