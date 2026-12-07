@@ -575,6 +575,79 @@ def test_u14_deciding_set_uses_15_point_target() -> None:
     }
 
 
+def test_substitution_at_zero_zero_is_applied_before_first_point() -> None:
+    teams = ("TSV A", "TSV B")
+    match = {
+        "sets": [
+            {
+                "set_no": 1,
+                "start_rotation": {
+                    teams[0]: [1, 2, 3, 4, 5, 6],
+                    teams[1]: [7, 8, 9, 10, 11, 12]
+                },
+                "serve_rounds": {
+                    teams[0]: {
+                        "1": [25],
+                        "2": [],
+                        "3": [],
+                        "4": [],
+                        "5": [],
+                        "6": []
+                    },
+                    teams[1]: {
+                        "7": [],
+                        "8": [],
+                        "9": [],
+                        "10": [],
+                        "11": [],
+                        "12": []
+                    }
+                },
+                "substitutions": {
+                    teams[0]: [],
+                    teams[1]: [
+                        {
+                            "player_in": 13,
+                            "player_out": 7,
+                            "score": {teams[0]: 0, teams[1]: 0}
+                        }
+                    ]
+                },
+                "points": {teams[0]: 25, teams[1]: 0}
+            }
+        ]
+    }
+
+    reconstructed = reconstruct_match(match)
+
+    assert reconstructed["sets"][0]["points"][0]["rotations"][teams[1]] == [
+        13, 8, 9, 10, 11, 12
+    ]
+
+
+def test_u14_substitution_at_zero_zero_is_applied_before_first_point() -> None:
+    with (FIXTURE_ROOT / "u14" / "match.json").open(
+        encoding="utf-8"
+    ) as file:
+        match = json.load(file)
+    set_data = match["sets"][0]
+    team = "TSV Ansbach"
+    opponent = "TV Altdorf"
+    set_data["substitutions"][team].append(
+        {
+            "player_in": 9,
+            "player_out": 8,
+            "score": {team: 0, opponent: 0}
+        }
+    )
+
+    reconstructed = reconstruct_match(match)
+
+    assert reconstructed["sets"][0]["points"][0]["rotations"][team] == [
+        9, 14, 5, 2
+    ]
+
+
 def test_players_without_serve_rounds_do_not_prevent_reconstruction() -> None:
     teams = ("TSV A", "TSV B")
     match = {

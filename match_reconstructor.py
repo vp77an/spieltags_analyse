@@ -119,6 +119,8 @@ def _reconstruct_u14_set(set_data: dict[str, Any]) -> dict[str, Any]:
                 rotations[team][rotations[team].index(player_out)] = player_in
                 substitution_indexes[team] += 1
 
+    apply_substitutions()
+
     def record_point(scoring_team: str) -> None:
         scores[scoring_team] += 1
         points.append(
@@ -318,6 +320,8 @@ def _reconstruct_set(
                 player_index = rotations[team].index(player_out)
                 rotations[team][player_index] = player_in
                 substitution_indexes[team] += 1
+
+    apply_substitutions()
 
     def record_point(scoring_team: str) -> None:
         scores[scoring_team] += 1
