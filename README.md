@@ -5,7 +5,9 @@ The parser reads the PDF's embedded text and its positions; it does not use OCR.
 Regular matches are parsed through the set that gives a team its third win;
 unplayed set panels are ignored. For a 2-2 match, the parser identifies all
 three fifth-set panels from their headers and merges the two side-switch panels
-for the same team. U14 and U16/U18/U20 matches are detected from their
+for the same team. Substitutions remain in effect across the side switch, even
+when the first substitution score is omitted from the second panel. U14 and
+U16/U18/U20 matches are detected from their
 age-grade markers in the PDF header and end when a team wins two sets.
 
 The analysis also saves a service-run distribution plot per team, grouped by

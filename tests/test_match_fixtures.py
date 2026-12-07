@@ -94,6 +94,70 @@ def test_pdf_match_and_reconstruction_match_reference(
     assert actual_reconstruction == expected_reconstruction
 
 
+@pytest.mark.parametrize("copy_first_scores", [False, True])
+def test_fifth_set_substitutions_span_side_switch(
+    copy_first_scores: bool
+) -> None:
+    parser = PdfScoreSheetParser()
+    page = parser.extract_page(FIXTURE_ROOT / "5-set" / "match.pdf")
+
+    def word(x: float, y: float, text: str) -> PositionedWord:
+        return PositionedWord(x, y, x + len(text) * 4, y + 13, text)
+
+    words = page.words + [
+        word(151.8, 334.4, "21"),
+        word(216.2, 334.4, "22"),
+        word(149.8, 345.9, "5:7"),
+        word(214.2, 345.9, "5:7"),
+        word(463.8, 334.4, "21"),
+        word(525.8, 334.4, "22"),
+        word(455.8, 357.2, "10:10"),
+        word(517.8, 357.2, "10:10"),
+        word(482.9, 334.4, "23"),
+        word(474.9, 345.9, "11:10"),
+    ]
+    if copy_first_scores:
+        words.extend([
+            word(461.8, 345.9, "5:7"),
+            word(523.8, 345.9, "5:7"),
+        ])
+    match = json.loads(parser.parse_match(
+        PdfPage(page.width, page.height, words)
+    ).to_json())
+    split_team = "DJK Augsburg Hochzoll"
+    opponent = "TSV Ansbach"
+    substitutions = match["sets"][-1]["substitutions"][split_team]
+    assert substitutions == [
+        {"player_in": 21, "player_out": 13,
+         "score": {split_team: 5, opponent: 7}},
+        {"player_in": 22, "player_out": 17,
+         "score": {split_team: 5, opponent: 7}},
+        {"player_in": 13, "player_out": 21,
+         "score": {split_team: 10, opponent: 10}},
+        {"player_in": 17, "player_out": 22,
+         "score": {split_team: 10, opponent: 10}},
+        {"player_in": 23, "player_out": 6,
+         "score": {split_team: 11, opponent: 10}},
+    ]
+
+    points = reconstruct_match(match)["sets"][-1]["points"]
+
+    def lineup_after(score: tuple[int, int]) -> set[int]:
+        index = next(
+            i for i, point in enumerate(points)
+            if point["score_after"] == {split_team: score[0], opponent: score[1]}
+        )
+        return set(points[index + 1]["rotations"][split_team])
+
+    assert {21, 22}.issubset(lineup_after((5, 7)))
+    assert {13, 17}.isdisjoint(lineup_after((5, 7)))
+    assert {21, 22}.issubset(lineup_after((6, 8)))
+    assert {13, 17}.issubset(lineup_after((10, 10)))
+    assert {21, 22}.isdisjoint(lineup_after((10, 10)))
+    assert 23 in lineup_after((11, 10))
+    assert points[-1]["score_after"] == {split_team: 17, opponent: 19}
+
+
 def test_stacked_serve_marks_are_split_using_their_vertical_rows() -> None:
     parser = PdfScoreSheetParser()
     pdf_file = (

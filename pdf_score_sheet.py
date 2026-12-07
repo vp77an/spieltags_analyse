@@ -636,10 +636,9 @@ class PdfScoreSheetParser:
             for player in left.rotation
         }
         substitutions = {
-            split_team: [
-                *left.substitutions,
-                *right.substitutions
-            ],
+            split_team: self._merge_side_switch_substitutions(
+                left, right, set_no
+            ),
             middle.team: middle.substitutions
         }
         timeouts = [
@@ -664,6 +663,47 @@ class PdfScoreSheetParser:
             },
             timeouts=timeouts
         )
+
+    @staticmethod
+    def _merge_side_switch_substitutions(
+        left: ParsedPanelRegion,
+        right: ParsedPanelRegion,
+        set_no: int
+    ) -> list[Substitution]:
+        def event_key(
+            event: Substitution
+        ) -> tuple[frozenset[int], frozenset[tuple[str, int]]]:
+            return (
+                frozenset((event.player_in, event.player_out)),
+                frozenset(event.score.items())
+            )
+
+        left_events = {event_key(event) for event in left.substitutions}
+        events = [
+            *left.substitutions,
+            *(
+                event for event in right.substitutions
+                if event_key(event) not in left_events
+            )
+        ]
+        events.sort(key=lambda event: sum(event.score.values()))
+        players_on_court = set(left.rotation)
+        merged = []
+        for event in events:
+            pair = {event.player_out, event.player_in}
+            on_court = pair & players_on_court
+            off_court = pair - players_on_court
+            if len(on_court) != 1 or len(off_court) != 1:
+                raise ValueError(
+                    f"Set {set_no}: inconsistent substitution for {left.team} "
+                    f"at score {event.score}"
+                )
+            player_out = on_court.pop()
+            player_in = off_court.pop()
+            merged.append(Substitution(player_in, player_out, event.score))
+            players_on_court.remove(player_out)
+            players_on_court.add(player_in)
+        return merged
 
     def _parse_panel_region(
         self,
