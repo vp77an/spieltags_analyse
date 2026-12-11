@@ -94,6 +94,32 @@ def test_pdf_match_and_reconstruction_match_reference(
     assert actual_reconstruction == expected_reconstruction
 
 
+def test_fifth_set_team_headers_allow_small_horizontal_offset() -> None:
+    parser = PdfScoreSheetParser()
+    page = parser.extract_page(FIXTURE_ROOT / "5-set" / "match.pdf")
+    words = page.words.copy()
+    marker_index = next(
+        index
+        for index, word in enumerate(words)
+        if word.text == "B"
+        and 298 <= word.y0 <= 301
+        and 500 <= word.x0 <= 505
+    )
+    marker = words[marker_index]
+    offset = 3.7
+    words[marker_index] = PositionedWord(
+        marker.x0 - offset,
+        marker.y0,
+        marker.x1 - offset,
+        marker.y1,
+        marker.text
+    )
+
+    match = parser.parse_match(PdfPage(page.width, page.height, words))
+
+    assert len(match.sets) == 5
+
+
 @pytest.mark.parametrize("copy_first_scores", [False, True])
 def test_fifth_set_substitutions_span_side_switch(
     copy_first_scores: bool

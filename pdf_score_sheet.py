@@ -579,7 +579,7 @@ class PdfScoreSheetParser:
                 words,
                 x=region.team_marker_x * scale_x,
                 y=team_marker_y * scale_y,
-                x_tolerance=6 * scale_x,
+                x_tolerance=8 * scale_x,
                 y_tolerance=3 * scale_y,
                 pattern=r"[AB]"
             )
